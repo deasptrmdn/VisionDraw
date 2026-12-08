@@ -1,4 +1,13 @@
+# Python virtual environments
 venv/
+ai_venv/
+
+# Python cache
 __pycache__/
-*.pyc
+*.py[cod]
+
+# Dataset
+data/
+
+# macOS
 .DS_Store
