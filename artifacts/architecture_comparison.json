@@ -1,0 +1,64 @@
+{
+  "dataset_source": "quickdraw_plus_synthetic_heart",
+  "samples_per_class": 2500,
+  "epochs": 6,
+  "seed": 42,
+  "splits": {
+    "train": 7000,
+    "val": 1500,
+    "test": 1500
+  },
+  "results": [
+    {
+      "model": "SketchCNN",
+      "params": 81060,
+      "size_kb": 326.17,
+      "val_accuracy_pct": 97.47,
+      "test_accuracy_pct": 98.07,
+      "macro_f1_pct": 98.03,
+      "per_class_accuracy_pct": {
+        "heart": 100.0,
+        "circle": 98.38,
+        "square": 99.14,
+        "triangle": 94.86
+      },
+      "mean_latency_ms": 0.5011,
+      "p95_latency_ms": 0.6324,
+      "throughput_fps": 1995.8
+    },
+    {
+      "model": "ShapeCNN",
+      "params": 31284,
+      "size_kb": 126.16,
+      "val_accuracy_pct": 97.73,
+      "test_accuracy_pct": 97.93,
+      "macro_f1_pct": 97.9,
+      "per_class_accuracy_pct": {
+        "heart": 100.0,
+        "circle": 97.04,
+        "square": 95.98,
+        "triangle": 98.46
+      },
+      "mean_latency_ms": 0.2801,
+      "p95_latency_ms": 0.3342,
+      "throughput_fps": 3569.7
+    },
+    {
+      "model": "MobileSketchCNN",
+      "params": 3716,
+      "size_kb": 26.11,
+      "val_accuracy_pct": 98.07,
+      "test_accuracy_pct": 98.87,
+      "macro_f1_pct": 98.85,
+      "per_class_accuracy_pct": {
+        "heart": 100.0,
+        "circle": 98.38,
+        "square": 98.56,
+        "triangle": 98.46
+      },
+      "mean_latency_ms": 0.6764,
+      "p95_latency_ms": 0.7787,
+      "throughput_fps": 1478.4
+    }
+  ]
+}

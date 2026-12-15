@@ -1,0 +1,45 @@
+{
+  "quantized_engine": "onednn",
+  "results": [
+    {
+      "variant": "FP32 Baseline",
+      "accuracy_pct": 100.0,
+      "size_kb": 126.71,
+      "sparsity_pct": 0.0,
+      "mean_latency_ms": 0.6463,
+      "p95_latency_ms": 0.7821,
+      "throughput_fps": 1547.2,
+      "peak_py_mem_kb": 14.11
+    },
+    {
+      "variant": "L1 Pruned (40%)",
+      "accuracy_pct": 99.24,
+      "size_kb": 81.2,
+      "sparsity_pct": 39.79,
+      "mean_latency_ms": 0.6682,
+      "p95_latency_ms": 0.8128,
+      "throughput_fps": 1496.6,
+      "peak_py_mem_kb": 11.82
+    },
+    {
+      "variant": "INT8 Dynamic",
+      "accuracy_pct": 100.0,
+      "size_kb": 91.25,
+      "sparsity_pct": 0.0,
+      "mean_latency_ms": 1.1599,
+      "p95_latency_ms": 1.3756,
+      "throughput_fps": 862.1,
+      "peak_py_mem_kb": 21.68
+    },
+    {
+      "variant": "INT8 Static PTQ",
+      "accuracy_pct": 100.0,
+      "size_kb": 67.51,
+      "sparsity_pct": 0.0,
+      "mean_latency_ms": 1.1283,
+      "p95_latency_ms": 1.4269,
+      "throughput_fps": 886.3,
+      "peak_py_mem_kb": 13.11
+    }
+  ]
+}

@@ -1,9 +1,15 @@
 
 import cv2
-import mediapipe as mp
 import numpy as np
 import math
 import time
+
+from hand_tracker import HandTracker
+
+try:
+    from shape_recognizer import ShapeRecognizer
+except Exception:
+    ShapeRecognizer = None
 
 # ==================================================
 # VISIONDRAW V2
@@ -11,15 +17,12 @@ import time
 # ==================================================
 
 # ---------- MEDIAPIPE SETUP ----------
-mp_hands = mp.solutions.hands
-mp_drawing = mp.solutions.drawing_utils
-
-hands = mp_hands.Hands(
-    static_image_mode=False,
+hands = HandTracker(
     max_num_hands=1,
     min_detection_confidence=0.6,
     min_tracking_confidence=0.6
 )
+print(f"HandTracker backend: {hands.backend}")
 
 # ---------- CAMERA SETUP ----------
 cap = cv2.VideoCapture(0)
@@ -134,6 +137,17 @@ def get_gesture(landmarks):
 
     return "IDLE"
 
+# ---------- SHAPE RECOGNIZER (OPTIONAL) ----------
+recognizer = None
+if ShapeRecognizer is not None:
+    try:
+        recognizer = ShapeRecognizer(use_quantized=True)
+        print(f"ShapeRecognizer loaded ({recognizer.model_variant})")
+    except Exception as exc:
+        print(f"ShapeRecognizer disabled: {exc}")
+
+last_recognition = None
+
 # ---------- OPEN DRAWING WINDOW ----------
 WINDOW_NAME = "VisionDraw V2"
 cv2.namedWindow(WINDOW_NAME)
@@ -147,6 +161,7 @@ print("C                : Clear canvas")
 print("E                : Toggle eraser")
 print("1-5              : Choose color")
 print("+ / -            : Brush thickness")
+print("R                : Recognize drawn shape")
 print("S                : Save drawing")
 print("Q                : Quit")
 print("=" * 45)
@@ -176,26 +191,18 @@ try:
             canvas[:] = 0
             previous_point = None
             smoothed_point = None
+            last_recognition = None
             state["clear"] = False
             print("Canvas cleared.")
 
         # ---------- HAND DETECTION ----------
         rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        results = hands.process(rgb_frame)
+        lm = hands.detect_and_draw(frame, rgb_frame)
 
         gesture = "NO HAND"
         current_point = None
 
-        if results.multi_hand_landmarks:
-            hand_landmarks = results.multi_hand_landmarks[0]
-            lm = hand_landmarks.landmark
-
-            mp_drawing.draw_landmarks(
-                frame,
-                hand_landmarks,
-                mp_hands.HAND_CONNECTIONS
-            )
-
+        if lm is not None:
             gesture = get_gesture(lm)
 
             # Koordinat ujung telunjuk, dibatasi ke frame
@@ -316,6 +323,15 @@ try:
             f"Gesture: {gesture} | Tool: {tool_name} | "
             f"Size: {brush_thickness}"
         )
+        if last_recognition is not None:
+            status += (
+                f" | Shape: {last_recognition.label.upper()} "
+                f"({last_recognition.confidence * 100:.1f}%, "
+                f"{last_recognition.latency_ms:.1f} ms)"
+            )
+            if last_recognition.bbox is not None:
+                bx1, by1, bx2, by2 = last_recognition.bbox
+                cv2.rectangle(output, (bx1, by1), (bx2, by2), (0, 255, 255), 2)
 
         cv2.putText(
             output,
@@ -340,7 +356,24 @@ try:
             canvas[:] = 0
             previous_point = None
             smoothed_point = None
+            last_recognition = None
             print("Canvas cleared.")
+
+        elif key == ord("r"):
+            if recognizer is None:
+                print("ShapeRecognizer unavailable. Run train_shape_cnn.py first.")
+            else:
+                last_recognition = recognizer.predict_canvas(canvas)
+                if last_recognition is None:
+                    print("Canvas is empty - draw a shape first.")
+                else:
+                    print(
+                        f"Recognized: {last_recognition.label} "
+                        f"({last_recognition.confidence * 100:.2f}%) | "
+                        f"Latency: {last_recognition.latency_ms:.2f} ms | "
+                        f"EdgeDensity: {last_recognition.edge_density:.2f} | "
+                        f"Model: {last_recognition.model_variant}"
+                    )
 
         elif key == ord("e"):
             state["eraser"] = not state["eraser"]

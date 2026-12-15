@@ -1,0 +1,48 @@
+{
+  "model": "SketchCNN",
+  "dataset_source": "quickdraw_plus_synthetic_heart",
+  "eval_samples": 1000,
+  "quantized_engine": "onednn",
+  "results": [
+    {
+      "variant": "FP32 Baseline",
+      "accuracy_pct": 97.7,
+      "size_kb": 327.07,
+      "sparsity_pct": 0.0,
+      "mean_latency_ms": 0.7698,
+      "p95_latency_ms": 0.9328,
+      "throughput_fps": 1299.1,
+      "peak_py_mem_kb": 13.86
+    },
+    {
+      "variant": "L1 Pruned (40%)",
+      "accuracy_pct": 86.7,
+      "size_kb": 212.17,
+      "sparsity_pct": 39.68,
+      "mean_latency_ms": 0.7589,
+      "p95_latency_ms": 0.9827,
+      "throughput_fps": 1317.7,
+      "peak_py_mem_kb": 12.18
+    },
+    {
+      "variant": "INT8 Dynamic",
+      "accuracy_pct": 97.7,
+      "size_kb": 309.87,
+      "sparsity_pct": 0.0,
+      "mean_latency_ms": 1.0876,
+      "p95_latency_ms": 1.3153,
+      "throughput_fps": 919.4,
+      "peak_py_mem_kb": 13.12
+    },
+    {
+      "variant": "INT8 Static PTQ",
+      "accuracy_pct": 97.7,
+      "size_kb": 124.69,
+      "sparsity_pct": 0.0,
+      "mean_latency_ms": 0.8445,
+      "p95_latency_ms": 1.0318,
+      "throughput_fps": 1184.2,
+      "peak_py_mem_kb": 14.36
+    }
+  ]
+}
