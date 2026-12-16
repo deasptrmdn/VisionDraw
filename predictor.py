@@ -1,59 +1,56 @@
-"""
-Inference helper for VisionDraw.
-Preprocesses a black-background, colored/white-stroke canvas using the
-traditional CV preprocessing pipeline and predicts one of:
-heart, circle, square, triangle.
-
-This helper does not alter the drawing canvas. The main VisionDraw app should
-only replace a sketch with a clean shape when confidence is high.
-"""
+"""VisionDraw inference for the 50-class geometric CNN, with legacy 4-class fallback."""
 from pathlib import Path
-from typing import Optional, Tuple
-
-import warnings
-
+import math
 import cv2
 import numpy as np
 import torch
-from torch import nn
+import torch.nn as nn
 
-from cv_preprocessing import PreprocessResult, extract_drawing_roi
-
-CLASSES = ["heart", "circle", "square", "triangle"]
-DEFAULT_MODEL_PATH = (
-    Path(__file__).resolve().parent / "models" / "visiondraw_cnn_best.pt"
-)
-DEFAULT_INT8_MODEL_PATH = (
-    Path(__file__).resolve().parent / "models" / "visiondraw_cnn_int8.pt"
-)
+ROOT = Path(__file__).resolve().parent
+GEOMETRIC_MODEL_PATH = ROOT / "models" / "visiondraw_geometric_50_mixed_best.pt"
+LEGACY_MODEL_PATH = ROOT / "models" / "visiondraw_cnn_best.pt"
+DEFAULT_MODEL_PATH = GEOMETRIC_MODEL_PATH if GEOMETRIC_MODEL_PATH.exists() else LEGACY_MODEL_PATH
+DEFAULT_INT8_MODEL_PATH = ROOT / "models" / "visiondraw_cnn_int8.pt"
+LEGACY_CLASSES = ["heart", "circle", "square", "triangle"]
+CLASSES = LEGACY_CLASSES
 
 
 class SketchCNN(nn.Module):
-    """CNN architecture matching train_model.py checkpoints."""
-
+    """Original 4-class architecture retained for old checkpoints."""
     def __init__(self, num_classes=4):
         super().__init__()
         self.features = nn.Sequential(
-            nn.Conv2d(1, 32, 3, padding=1),
-            nn.BatchNorm2d(32),
-            nn.ReLU(inplace=True),
-            nn.MaxPool2d(2),
-            nn.Conv2d(32, 64, 3, padding=1),
-            nn.BatchNorm2d(64),
-            nn.ReLU(inplace=True),
-            nn.MaxPool2d(2),
-            nn.Conv2d(64, 96, 3, padding=1),
-            nn.BatchNorm2d(96),
-            nn.ReLU(inplace=True),
+            nn.Conv2d(1, 32, 3, padding=1), nn.BatchNorm2d(32), nn.ReLU(inplace=True), nn.MaxPool2d(2),
+            nn.Conv2d(32, 64, 3, padding=1), nn.BatchNorm2d(64), nn.ReLU(inplace=True), nn.MaxPool2d(2),
+            nn.Conv2d(64, 96, 3, padding=1), nn.BatchNorm2d(96), nn.ReLU(inplace=True),
             nn.AdaptiveAvgPool2d((1, 1)),
         )
         self.classifier = nn.Sequential(
-            nn.Flatten(),
-            nn.Dropout(0.25),
-            nn.Linear(96, 64),
-            nn.ReLU(inplace=True),
-            nn.Dropout(0.15),
-            nn.Linear(64, num_classes),
+            nn.Flatten(), nn.Dropout(0.25), nn.Linear(96, 64), nn.ReLU(inplace=True),
+            nn.Dropout(0.15), nn.Linear(64, num_classes),
+        )
+
+    def forward(self, x):
+        return self.classifier(self.features(x))
+
+
+class GeometricCNN(nn.Module):
+    """Must exactly match train_geometric_model.py."""
+    def __init__(self, num_classes=50):
+        super().__init__()
+        self.features = nn.Sequential(
+            nn.Conv2d(1, 32, 3, padding=1, bias=False), nn.BatchNorm2d(32),
+            nn.ReLU(inplace=True), nn.MaxPool2d(2),
+            nn.Conv2d(32, 64, 3, padding=1, bias=False), nn.BatchNorm2d(64),
+            nn.ReLU(inplace=True), nn.MaxPool2d(2),
+            nn.Conv2d(64, 128, 3, padding=1, bias=False), nn.BatchNorm2d(128),
+            nn.ReLU(inplace=True), nn.MaxPool2d(2),
+            nn.Conv2d(128, 192, 3, padding=1, bias=False), nn.BatchNorm2d(192),
+            nn.ReLU(inplace=True), nn.AdaptiveAvgPool2d((1, 1)),
+        )
+        self.classifier = nn.Sequential(
+            nn.Flatten(), nn.Dropout(0.25), nn.Linear(192, 128), nn.ReLU(inplace=True),
+            nn.Dropout(0.15), nn.Linear(128, num_classes),
         )
 
     def forward(self, x):
@@ -61,240 +58,145 @@ class SketchCNN(nn.Module):
 
 
 class VisionDrawPredictor:
-    def __init__(self, model_path=None, device=None, backend: str = "fp32"):
-        requested_backend = str(backend).lower()
-        if requested_backend not in ("fp32", "int8"):
-            raise ValueError(f"Unsupported backend '{backend}'; expected 'fp32' or 'int8'.")
+    def __init__(self, model_path=None, device=None, backend="fp32"):
+        self.backend = "fp32"
+        requested = Path(model_path) if model_path is not None else DEFAULT_MODEL_PATH
+        if not requested.exists():
+            raise FileNotFoundError(f"Model checkpoint not found: {requested}")
 
-        if requested_backend == "int8":
-            int8_path = Path(model_path) if model_path is not None else DEFAULT_INT8_MODEL_PATH
-            if int8_path.exists():
-                supported = list(torch.backends.quantized.supported_engines)
-                for preferred in ("onednn", "fbgemm", "qnnpack"):
-                    if preferred in supported:
-                        torch.backends.quantized.engine = preferred
-                        break
-                self.device = torch.device("cpu")
-                with warnings.catch_warnings():
-                    warnings.simplefilter("ignore", DeprecationWarning)
-                    self.model = torch.jit.load(str(int8_path), map_location="cpu")
-                self.classes = list(CLASSES)
-                self.image_size = 28
-                self.model_path = int8_path
-                self.backend = "int8"
-                self.model.eval()
-                return
-            print(f"[WARN] INT8 model not found at {int8_path}; falling back to FP32.")
-            model_path = None
-
-        resolved_path = Path(model_path) if model_path is not None else DEFAULT_MODEL_PATH
         if device is not None:
             self.device = torch.device(device)
-        elif torch.backends.mps.is_available():
-            self.device = torch.device("mps")
         elif torch.cuda.is_available():
             self.device = torch.device("cuda")
+        elif torch.backends.mps.is_available():
+            self.device = torch.device("mps")
         else:
             self.device = torch.device("cpu")
 
-        self.model = SketchCNN().to(self.device)
-        checkpoint = torch.load(
-            resolved_path, map_location=self.device, weights_only=True
-        )
-        self.model.load_state_dict(checkpoint["model_state_dict"])
-        self.classes = checkpoint.get("classes", CLASSES)
+        checkpoint = torch.load(requested, map_location="cpu", weights_only=False)
+        self.classes = list(checkpoint.get("classes", LEGACY_CLASSES))
         self.image_size = int(checkpoint.get("image_size", 28))
-        self.model_path = resolved_path
-        self.backend = "fp32"
-        self.model.eval()
+        self.is_geometric = len(self.classes) == 50 or checkpoint.get("model_name") == "GeometricCNN"
+
+        if self.is_geometric:
+            self.model = GeometricCNN(num_classes=len(self.classes))
+        else:
+            self.model = SketchCNN(num_classes=len(self.classes))
+        self.model.load_state_dict(checkpoint["model_state_dict"])
+        self.model.to(self.device).eval()
+        self.model_path = requested
 
     @staticmethod
-    def preprocess_with_details(
-        canvas,
-        target_size: int = 28,
-        min_area: int = 20,
-        pad_ratio: float = 0.15,
-    ) -> Tuple[Optional[torch.Tensor], PreprocessResult]:
-        """Run traditional CV ROI extraction and convert to a (1, 1, H, W) tensor."""
-        result = extract_drawing_roi(
-            canvas,
-            target_size=target_size,
-            min_area=min_area,
-            pad_ratio=pad_ratio,
-        )
-        if result.bbox is None:
-            return None, result
-        tensor = torch.from_numpy(result.roi_tensor).unsqueeze(0).unsqueeze(0)
-        return tensor, result
+    def _gray(image):
+        if image.ndim == 2:
+            return image.astype(np.uint8)
+        if image.ndim == 3 and image.shape[2] >= 3:
+            return np.max(image[:, :, :3], axis=2).astype(np.uint8)
+        raise ValueError(f"Unsupported image shape: {image.shape}")
 
-    @staticmethod
-    def preprocess(canvas, target_size: int = 28) -> Optional[torch.Tensor]:
-        tensor, _ = VisionDrawPredictor.preprocess_with_details(
-            canvas, target_size=target_size
-        )
-        return tensor
+    def preprocess_with_details(self, image, target_size=None):
+        """
+        Preprocess both native 64x64 dataset samples and large app canvases.
 
-    def predict_with_details(
-        self, canvas
-    ) -> Tuple[Optional[str], float, PreprocessResult]:
-        """Predict shape class along with confidence and CV preprocessing details."""
-        tensor, cv_result = self.preprocess_with_details(
-            canvas, target_size=self.image_size
-        )
+        Training images are 64x64 white outlines on black, with the shape
+        occupying roughly two-thirds of the frame. For a live canvas, isolate
+        the complete white stroke and place its bounding box on a black 64x64
+        canvas with the same approximate occupancy.
+        """
+        size = int(target_size or self.image_size)
+        gray = self._gray(image)
+
+        if gray.shape == (size, size):
+            # Preserve the training samples pixel-for-pixel.
+            resized = gray.copy()
+            bbox = (0, 0, size - 1, size - 1)
+            binary = gray.copy()
+            cleaned = gray.copy()
+        else:
+            # App input is a white stroke on a black canvas. A fixed low
+            # threshold preserves antialiased edges without Otsu instability.
+            _, mask = cv2.threshold(gray, 16, 255, cv2.THRESH_BINARY)
+
+            # Remove only tiny isolated noise. Keep every meaningful component
+            # because classes such as ring and hexagram can contain multiple
+            # disconnected/overlapping contours.
+            count, labels, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
+            cleaned = np.zeros_like(mask)
+            for component in range(1, count):
+                if stats[component, cv2.CC_STAT_AREA] >= 2:
+                    cleaned[labels == component] = 255
+
+            ys, xs = np.where(cleaned > 0)
+            if len(xs) == 0:
+                empty = np.zeros((size, size), dtype=np.uint8)
+                return None, {
+                    "gray": gray,
+                    "binary": mask,
+                    "morph": cleaned,
+                    "roi": empty,
+                    "bbox": None,
+                    "edge_density": 0.0,
+                    "fill_ratio": 0.0,
+                }
+
+            x1, x2 = int(xs.min()), int(xs.max())
+            y1, y2 = int(ys.min()), int(ys.max())
+            crop = cleaned[y1:y2 + 1, x1:x2 + 1]
+            crop_h, crop_w = crop.shape
+
+            # The synthetic training shapes typically span about 60–70% of
+            # the 64x64 frame. Match that scale after extracting the stroke.
+            target_extent = int(round(size * 0.66))
+            scale = target_extent / float(max(crop_h, crop_w))
+            new_w = max(1, int(round(crop_w * scale)))
+            new_h = max(1, int(round(crop_h * scale)))
+            interpolation = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_CUBIC
+            fitted = cv2.resize(crop, (new_w, new_h), interpolation=interpolation)
+
+            # Center the resized stroke on the same black canvas convention
+            # used by the training generator.
+            resized = np.zeros((size, size), dtype=np.uint8)
+            ox = (size - new_w) // 2
+            oy = (size - new_h) // 2
+            resized[oy:oy + new_h, ox:ox + new_w] = fitted
+            bbox = (x1, y1, x2, y2)
+            binary = mask
+
+        tensor_array = (resized.astype(np.float32) / 255.0 - 0.5) / 0.5
+        edge_density = float(np.count_nonzero(cv2.Canny(resized, 50, 150))) / float(max(1, size * size))
+        fill_ratio = float(np.count_nonzero(resized)) / float(max(1, size * size))
+        details = {
+            "gray": gray,
+            "binary": binary,
+            "morph": cleaned,
+            "roi": resized,
+            "bbox": bbox,
+            "edge_density": edge_density,
+            "fill_ratio": fill_ratio,
+        }
+        return torch.from_numpy(tensor_array).unsqueeze(0).unsqueeze(0), details
+
+    def predict_with_details(self, image):
+        tensor, details = self.preprocess_with_details(image)
         if tensor is None:
-            return None, 0.0, cv_result
-        with torch.no_grad():
+            return None, 0.0, details
+        with torch.inference_mode():
             logits = self.model(tensor.to(self.device))
-            probabilities = torch.softmax(logits, dim=1)[0]
-        index = int(torch.argmax(probabilities).item())
-        return self.classes[index], float(probabilities[index].item()), cv_result
+            probs = torch.softmax(logits.float(), dim=1)[0]
+        idx = int(torch.argmax(probs).item())
+        return self.classes[idx], float(probs[idx].item()), details
 
-    def predict(self, canvas):
-        label, confidence, _ = self.predict_with_details(canvas)
+    def predict(self, image):
+        label, confidence, _ = self.predict_with_details(image)
         return label, confidence
 
-    def predict_stroke(
-        self,
-        stroke_image: np.ndarray,
-        stroke_points=None,
-        confidence_threshold: float = 0.80,
-        heart_threshold: float = 0.60,
-    ) -> Tuple[Optional[str], float, PreprocessResult]:
-        """Classify an isolated stroke with gap-closing and upright-rotation TTA for hearts."""
-        work_img = stroke_image.copy()
-        is_near_closed = True
-        if stroke_points is not None and len(stroke_points) >= 8:
-            pts = np.asarray(stroke_points, dtype=np.int32)
-            _, _, w, h = cv2.boundingRect(pts)
-            pts_f = pts.astype(np.float32)
-            k = max(1, len(pts_f) // 4)
-            dmat = np.linalg.norm(
-                pts_f[:k, None, :] - pts_f[-k:, :][None, :, :], axis=2
-            )
-            loop_gap = float(dmat.min())
-            is_near_closed = loop_gap <= 0.40 * max(w, h)
-            gap = float(np.linalg.norm(pts_f[0] - pts_f[-1]))
-            if gap <= 0.35 * max(w, h):
-                p0 = tuple(int(v) for v in pts[0])
-                p1 = tuple(int(v) for v in pts[-1])
-                cv2.line(work_img, p0, p1, (255, 255, 255), 6, cv2.LINE_AA)
-
-        label, conf, cv_res = self.predict_with_details(work_img)
+    def predict_stroke(self, stroke_image, stroke_points=None,
+                       confidence_threshold=0.65, heart_threshold=0.60):
+        # 50-class model is not mixed with the old heart-specific heuristics.
+        label, confidence, details = self.predict_with_details(stroke_image)
+        threshold = confidence_threshold
         if label == "heart":
-            if conf >= confidence_threshold:
-                return "heart", conf, cv_res
-            if conf >= heart_threshold and has_heart_cleft(cv_res.stages["morph"]):
-                return "heart", conf, cv_res
-
-        if label in ("square", "triangle") and conf >= confidence_threshold:
-            return label, conf, cv_res
-
-        # Check small rotations to catch slightly tilted hand-drawn hearts
-        # (which upright CNN often confuses with "circle")
-        best_h_conf = conf if label == "heart" else 0.0
-        best_h_res = cv_res
-        for ang in (-25.0, -15.0, 15.0, 25.0):
-            rot_img = _rotate_stroke_image(work_img, ang)
-            r_lbl, r_conf, r_res = self.predict_with_details(rot_img)
-            if (
-                r_lbl == "heart"
-                and r_conf > best_h_conf
-                and has_heart_cleft(r_res.stages["morph"])
-            ):
-                best_h_conf = r_conf
-                best_h_res = r_res
-
-        if best_h_conf >= max(heart_threshold, 0.65) and has_heart_cleft(
-            best_h_res.stages["morph"]
-        ):
-            return "heart", best_h_conf, best_h_res
-
-        # Promote small/smoothed hearts that CNN mislabels as circle or low-confidence
-        # when the silhouette clearly has a heart top-cleft and bottom taper.
-        if is_near_closed and label in ("circle", "heart", None):
-            if has_heart_cleft(cv_res.stages["morph"], min_dip=0.07, max_taper=0.70):
-                return "heart", max(conf, heart_threshold), cv_res
-            for ang in (-20.0, 20.0):
-                rot_img = _rotate_stroke_image(work_img, ang)
-                _, rot_res = self.preprocess_with_details(
-                    rot_img, target_size=self.image_size
-                )
-                if has_heart_cleft(
-                    rot_res.stages["morph"], min_dip=0.07, max_taper=0.70
-                ):
-                    return "heart", max(conf, heart_threshold), rot_res
-
-        if label is not None and conf >= confidence_threshold:
-            return label, conf, cv_res
-
-        return None, conf, cv_res
-
-
-def _rotate_stroke_image(stroke_image: np.ndarray, angle_deg: float) -> np.ndarray:
-    """Rotate a BGR/gray stroke image around its non-zero bounding box center."""
-    if angle_deg == 0:
-        return stroke_image
-    intensity = (
-        np.max(stroke_image[:, :, :3], axis=2)
-        if stroke_image.ndim == 3
-        else stroke_image
-    )
-    nz = cv2.findNonZero((intensity > 0).astype(np.uint8))
-    if nz is None:
-        return stroke_image
-    x, y, w, h = cv2.boundingRect(nz)
-    cx, cy = x + w / 2.0, y + h / 2.0
-    mat = cv2.getRotationMatrix2D((cx, cy), angle_deg, 1.0)
-    return cv2.warpAffine(
-        stroke_image,
-        mat,
-        (stroke_image.shape[1], stroke_image.shape[0]),
-        flags=cv2.INTER_LINEAR,
-        borderValue=(0, 0, 0),
-    )
-
-
-def has_heart_cleft(
-    morph_mask: np.ndarray,
-    min_dip: float = 0.05,
-    max_taper: float = 0.80,
-) -> bool:
-    """Return True if the outer silhouette shows a heart's top cleft dip and bottom taper."""
-    contours, _ = cv2.findContours(
-        morph_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
-    )
-    if not contours:
-        return False
-    cnt = max(contours, key=cv2.contourArea)
-    bx, by, bw, bh = cv2.boundingRect(cnt)
-    if bw < 15 or bh < 15:
-        return False
-
-    filled = np.zeros((bh, bw), dtype=np.uint8)
-    shifted = cnt.copy()
-    shifted[:, 0, 0] -= bx
-    shifted[:, 0, 1] -= by
-    cv2.drawContours(filled, [shifted], -1, 255, -1)
-
-    top_y = np.full(bw, float(bh), dtype=np.float32)
-    for col_idx in range(bw):
-        ys = np.where(filled[:, col_idx] > 0)[0]
-        if len(ys) > 0:
-            top_y[col_idx] = float(ys[0])
-
-    l1 = int(0.08 * bw)
-    l2 = max(l1 + 1, int(0.46 * bw))
-    r1 = int(0.54 * bw)
-    r2 = max(r1 + 1, int(0.92 * bw))
-    x_l = l1 + int(np.argmin(top_y[l1:l2]))
-    x_r = r1 + int(np.argmin(top_y[r1:r2]))
-    valley = float(np.max(top_y[x_l : x_r + 1]))
-    peak_ref = max(float(top_y[x_l]), float(top_y[x_r]))
-    top_dip = (valley - peak_ref) / max(float(bh), 1.0)
-
-    u1, u2 = int(0.20 * bh), max(int(0.20 * bh) + 1, int(0.45 * bh))
-    b1, b2 = int(0.75 * bh), max(int(0.75 * bh) + 1, int(0.92 * bh))
-    upper_w = float(np.mean(np.sum(filled[u1:u2, :] > 0, axis=1)))
-    lower_w = float(np.mean(np.sum(filled[b1:b2, :] > 0, axis=1)))
-    taper = lower_w / max(upper_w, 1.0)
-    return top_dip >= min_dip and taper <= max_taper
+            threshold = min(threshold, heart_threshold)
+        if label is not None and confidence >= threshold:
+            return label, confidence, details
+        return None, confidence, details

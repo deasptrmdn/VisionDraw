@@ -1,0 +1,59 @@
+Combined test accuracy: 99.78%
+Test contains synthetic held-out samples plus FlatShapeNet test samples.
+
+                      precision    recall  f1-score   support
+
+              circle     0.9970    0.9921    0.9946      1013
+             ellipse     1.0000    0.9981    0.9990       522
+          semicircle     1.0000    1.0000    1.0000       473
+      quarter_circle     1.0000    1.0000    1.0000       512
+                ring     1.0000    1.0000    1.0000       500
+            triangle     0.9939    0.9848    0.9893       985
+      right_triangle     1.0000    1.0000    1.0000       530
+   inverted_triangle     1.0000    1.0000    1.0000       502
+equilateral_triangle     1.0000    0.9980    0.9990       506
+  isosceles_triangle     1.0000    1.0000    1.0000       487
+              square     0.9980    0.9990    0.9985      1012
+           rectangle     0.9990    0.9990    0.9990      1004
+   rounded_rectangle     1.0000    1.0000    1.0000       492
+       parallelogram     0.9918    0.9969    0.9944       976
+             rhombus     0.9789    0.9903    0.9846      1033
+           trapezoid     0.9960    0.9930    0.9945      1000
+                kite     0.9851    0.9841    0.9846      1007
+            pentagon     1.0000    1.0000    1.0000       442
+             hexagon     1.0000    1.0000    1.0000       521
+            heptagon     1.0000    1.0000    1.0000       500
+             octagon     1.0000    1.0000    1.0000       509
+             nonagon     0.9980    1.0000    0.9990       491
+             decagon     0.9980    1.0000    0.9990       508
+                gear     1.0000    1.0000    1.0000       476
+                cube     1.0000    1.0000    1.0000       475
+            cylinder     1.0000    1.0000    1.0000       477
+                cone     1.0000    1.0000    1.0000       562
+             pyramid     1.0000    1.0000    1.0000       507
+            hexagram     1.0000    1.0000    1.0000       503
+              bowtie     1.0000    1.0000    1.0000       490
+           hourglass     1.0000    1.0000    1.0000       502
+            teardrop     1.0000    1.0000    1.0000       495
+              clover     1.0000    1.0000    1.0000       503
+        4_point_star     1.0000    1.0000    1.0000       485
+        5_point_star     1.0000    1.0000    1.0000       521
+        6_point_star     1.0000    1.0000    1.0000       495
+        7_point_star     1.0000    1.0000    1.0000       496
+        8_point_star     1.0000    1.0000    1.0000       511
+       10_point_star     1.0000    1.0000    1.0000       492
+       12_point_star     1.0000    1.0000    1.0000       494
+               cross     1.0000    1.0000    1.0000       521
+             x_shape     1.0000    1.0000    1.0000       500
+             chevron     1.0000    1.0000    1.0000       507
+            arrow_up     1.0000    1.0000    1.0000       451
+          arrow_down     1.0000    1.0000    1.0000       530
+          arrow_left     1.0000    1.0000    1.0000       500
+         arrow_right     1.0000    1.0000    1.0000       496
+        double_arrow     1.0000    1.0000    1.0000       496
+            crescent     1.0000    1.0000    1.0000       505
+               heart     1.0000    1.0000    1.0000       485
+
+            accuracy                         0.9978     29000
+           macro avg     0.9987    0.9987    0.9987     29000
+        weighted avg     0.9978    0.9978    0.9978     29000

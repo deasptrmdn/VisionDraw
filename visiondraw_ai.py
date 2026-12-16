@@ -8,11 +8,7 @@ import torch
 
 from hand_tracker import DetectedHand, HandTracker
 from iot_bridge import IoTBridge
-from predictor import (
-    CLASSES as CNN_CLASSES,
-    DEFAULT_MODEL_PATH,
-    VisionDrawPredictor,
-)
+from predictor import DEFAULT_MODEL_PATH, VisionDrawPredictor
 
 # ============================================================
 # VISIONDRAW SMART SHAPES
@@ -20,7 +16,7 @@ from predictor import (
 # ============================================================
 
 MODEL_PATH = DEFAULT_MODEL_PATH
-CNN_CONFIDENCE_THRESHOLD = 0.80
+CNN_CONFIDENCE_THRESHOLD = 0.65
 HEART_CONFIDENCE_THRESHOLD = 0.60
 
 
@@ -228,155 +224,173 @@ state = {
 
 
 # ---------- SHAPE TEMPLATE GENERATION ----------
-def make_template_points(shape_name, size=200):
-    """Create ideal outline points used to compare a user's sketch."""
-    center = size // 2
-    points = []
 
-    if shape_name == "CIRCLE":
-        for angle in np.linspace(0, 2 * np.pi, 120, endpoint=False):
-            x = center + int(75 * np.cos(angle))
-            y = center + int(75 * np.sin(angle))
-            points.append([x, y])
-
-    elif shape_name == "RECTANGLE":
-        points = [
-            [55, 55], [145, 55], [145, 145], [55, 145], [55, 55]
+def _shape_template(name):
+    """Canonical closed contours in a 200x200 coordinate system."""
+    cx = cy = 100
+    def circle(rx=72, ry=None, offset=(0, 0)):
+        ry = rx if ry is None else ry
+        a = np.linspace(0, 2*np.pi, 100, endpoint=False)
+        return np.column_stack((cx+offset[0]+rx*np.cos(a), cy+offset[1]+ry*np.sin(a))).astype(np.float32)
+    def poly(p): return np.asarray(p, dtype=np.float32)
+    def regular(n, rx=75, ry=75):
+        a = np.linspace(-np.pi/2, 3*np.pi/2, n, endpoint=False)
+        return np.column_stack((cx+rx*np.cos(a), cy+ry*np.sin(a))).astype(np.float32)
+    def star(n, inner=.43):
+        p=[]
+        for i in range(2*n):
+            r=78 if i%2==0 else 78*inner
+            a=-np.pi/2+i*np.pi/n
+            p.append([cx+r*np.cos(a),cy+r*np.sin(a)])
+        return poly(p)
+    if name in ("circle","ring"): return [circle(), circle(37)] if name=="ring" else [circle()]
+    if name=="ellipse": return [circle(82,52)]
+    if name=="semicircle": return [np.vstack((np.column_stack((100+72*np.cos(np.linspace(np.pi,2*np.pi,50)),100+72*np.sin(np.linspace(np.pi,2*np.pi,50)))),[[172,100],[28,100]]))]
+    if name=="quarter_circle": return [np.vstack((np.column_stack((100+72*np.cos(np.linspace(-np.pi/2,0,40)),100+72*np.sin(np.linspace(-np.pi/2,0,40)))),[[100,100],[100,28]]))]
+    if name=="triangle":
+        # Generic scalene triangle: deliberately distinct from the named variants.
+        return [poly([[100,22],[178,168],[28,145]])]
+    if name=="equilateral_triangle":
+        # Three equal sides, centered and symmetric.
+        return [poly([[100,22],[177.9,157],[22.1,157]])]
+    if name=="isosceles_triangle":
+        # Two equal sides, with a taller profile than the equilateral variant.
+        return [poly([[100,15],[168,178],[32,178]])]
+    if name=="right_triangle": return [poly([[28,28],[28,172],[172,172]])]
+    if name=="inverted_triangle": return [poly([[22,32],[178,32],[100,178]])]
+    if name=="square": return [poly([[30,30],[170,30],[170,170],[30,170]])]
+    if name=="rectangle": return [poly([[18,55],[182,55],[182,145],[18,145]])]
+    if name=="rounded_rectangle":
+        pts=[]
+        for x,y,a0 in [(145,55,-90),(145,145,0),(55,145,90),(55,55,180)]:
+            a=np.radians(np.linspace(a0,a0+90,15)); pts.extend([[x+20*np.cos(t),y+20*np.sin(t)] for t in a])
+        return [poly(pts)]
+    if name=="parallelogram": return [poly([[55,30],[180,30],[145,170],[20,170]])]
+    if name=="rhombus": return [poly([[100,20],[180,100],[100,180],[20,100]])]
+    if name=="trapezoid": return [poly([[55,30],[145,30],[180,170],[20,170]])]
+    if name=="kite": return [poly([[100,20],[172,82],[100,180],[28,82]])]
+    sides={"pentagon":5,"hexagon":6,"heptagon":7,"octagon":8,"nonagon":9,"decagon":10}
+    if name in sides: return [regular(sides[name])]
+    if name=="gear":
+        p=[]
+        for i in range(48):
+            a=-np.pi/2+2*np.pi*i/48; r=77 if i%4<2 else 61
+            p.append([100+r*np.cos(a),100+r*np.sin(a)])
+        return [poly(p)]
+    if name=="cube": return [poly([[45,65],[100,35],[160,65],[105,98],[45,65],[45,145],[105,178],[160,145],[160,65],[105,98],[105,178]])]
+    if name=="cylinder": return [poly([[35,65],[35,140],[100,165],[165,140],[165,65],[100,40]]), circle(65,20,(0,-35))]
+    if name=="cone": return [poly([[100,25],[25,165],[175,165]]), circle(75,18,(0,65))]
+    if name=="pyramid": return [poly([[100,25],[25,165],[175,165],[100,25],[100,105],[25,165],[100,105],[175,165]])]
+    if name=="hexagram":
+        # Star of David: two separately closed, overlapping equilateral triangles.
+        return [
+            poly([[100,18],[178,153],[22,153]]),
+            poly([[100,182],[22,47],[178,47]])
         ]
-
-    elif shape_name == "TRIANGLE":
-        points = [
-            [100, 35], [165, 155], [35, 155], [100, 35]
-        ]
-
-    elif shape_name == "HEART":
-        for t in np.linspace(0, 2 * np.pi, 160, endpoint=False):
-            x = 16 * (np.sin(t) ** 3)
-            y = (
-                13 * np.cos(t)
-                - 5 * np.cos(2 * t)
-                - 2 * np.cos(3 * t)
-                - np.cos(4 * t)
+    if name=="bowtie": return [poly([[25,40],[100,100],[175,40],[175,160],[100,100],[25,160]])]
+    if name=="hourglass": return [poly([[25,25],[175,25],[100,100],[175,175],[25,175],[100,100]])]
+    if name=="teardrop":
+        # Single pointed top and a broad, smoothly rounded bottom.
+        def bezier(p0, p1, p2, p3, count=35):
+            t=np.linspace(0.0,1.0,count,endpoint=False)
+            omt=1.0-t
+            return (
+                (omt**3)[:,None]*np.asarray(p0)
+                + (3*omt**2*t)[:,None]*np.asarray(p1)
+                + (3*omt*t**2)[:,None]*np.asarray(p2)
+                + (t**3)[:,None]*np.asarray(p3)
             )
-            points.append([100 + int(x * 4.2), 100 - int(y * 4.2)])
-
-    return np.array(points, dtype=np.int32).reshape((-1, 1, 2))
-
-
-SHAPE_TEMPLATES = {
-    name: make_template_points(name)
-    for name in ("HEART", "CIRCLE", "RECTANGLE", "TRIANGLE")
-}
-
-
-def recognize_shape(stroke_points, color=None, thickness=None):
-    """
-    Classify one completed stroke using traditional CV preprocessing + SketchCNN.
-    Returns (shape_name, confidence, cv_result).
-    """
-    if len(stroke_points) < MIN_STROKE_POINTS:
-        return None, 0.0, None
-
-    points = np.asarray(stroke_points, dtype=np.int32)
-    x, y, w, h = cv2.boundingRect(points)
-    if w < MIN_SHAPE_SIZE or h < MIN_SHAPE_SIZE:
-        return None, 0.0, None
-
-    stroke_color = drawing_color if color is None else color
-    stroke_thickness = brush_thickness if thickness is None else thickness
-
-    # Build an isolated image containing only the current stroke.
-    # This prevents earlier drawings on the canvas affecting prediction.
-    stroke_image = np.zeros_like(canvas)
-    cv2.polylines(
-        stroke_image,
-        [points.reshape(-1, 1, 2)],
-        False,
-        stroke_color,
-        stroke_thickness,
-        cv2.LINE_AA
-    )
-
-    predicted_class, confidence, cv_result = cnn_predictor.predict_stroke(
-        stroke_image,
-        stroke_points=points,
-        confidence_threshold=CNN_CONFIDENCE_THRESHOLD,
-        heart_threshold=HEART_CONFIDENCE_THRESHOLD,
-    )
-    if predicted_class is None:
-        return None, confidence, cv_result
-
-    # The renderer uses RECTANGLE for the square outline.
-    shape_name = "RECTANGLE" if predicted_class == "square" else predicted_class.upper()
-    return shape_name, confidence, cv_result
-
-
-def render_cv_debug_panel(cv_result, tile_w=180, tile_h=135):
-    """Tile the 6 CV preprocessing stages into a labeled BGR preview grid."""
-    stage_order = [
-        ("gray", "1. Grayscale"),
-        ("blurred", "2. Gaussian Blur"),
-        ("binary", "3. Otsu Binary"),
-        ("morph", "4. Morph + Filter"),
-        ("edges", "5. Sobel Edges"),
-        ("roi", "6. 28x28 ROI"),
-    ]
-    tiles = []
-    for key, title in stage_order:
-        stage = cv_result.stages.get(key)
-        if stage is None:
-            tile = np.zeros((tile_h, tile_w, 3), dtype=np.uint8)
-        else:
-            interp = cv2.INTER_NEAREST if key == "roi" else cv2.INTER_AREA
-            resized = cv2.resize(stage, (tile_w, tile_h), interpolation=interp)
-            tile = cv2.cvtColor(resized, cv2.COLOR_GRAY2BGR)
-        cv2.rectangle(tile, (0, 0), (tile_w, 22), (25, 25, 25), -1)
-        cv2.putText(
-            tile, title, (6, 15),
-            cv2.FONT_HERSHEY_SIMPLEX, 0.42, (0, 255, 255), 1, cv2.LINE_AA
-        )
-        tiles.append(tile)
-
-    top_row = np.hstack(tiles[:3])
-    bottom_row = np.hstack(tiles[3:])
-    return np.vstack([top_row, bottom_row])
+        segments = [
+            bezier((100,18),(150,38),(180,92),(165,125)),
+            bezier((165,125),(150,165),(125,180),(100,180)),
+            bezier((100,180),(75,180),(50,165),(35,125)),
+            bezier((35,125),(20,92),(50,38),(100,18), count=36),
+        ]
+        return [poly(np.vstack(segments))]
+    if name=="clover":
+        a=np.linspace(0,2*np.pi,120); r=48+25*(1+np.cos(4*a))/2
+        return [poly(np.column_stack((100+r*np.cos(a),100+r*np.sin(a))))]
+    if name.endswith("_point_star"): return [star(int(name.split("_")[0]))]
+    if name=="cross": return [poly([[75,20],[125,20],[125,75],[180,75],[180,125],[125,125],[125,180],[75,180],[75,125],[20,125],[20,75],[75,75]])]
+    if name=="x_shape": return [poly([[30,20],[100,75],[170,20],[180,30],[115,100],[180,170],[170,180],[100,115],[30,180],[20,170],[85,100],[20,30]])]
+    if name=="chevron": return [poly([[20,55],[100,105],[180,55],[180,95],[100,145],[20,95]])]
+    if name.startswith("arrow_"):
+        p=poly([[100,15],[175,90],[130,90],[130,180],[70,180],[70,90],[25,90]])
+        d=name.split("_")[1]
+        if d=="down": p[:,1]=200-p[:,1]
+        elif d=="left": p=np.column_stack((p[:,1],200-p[:,0]))
+        elif d=="right": p=np.column_stack((200-p[:,1],p[:,0]))
+        return [p]
+    if name=="double_arrow": return [poly([[100,15],[165,75],[130,75],[130,125],[165,125],[100,185],[35,125],[70,125],[70,75],[35,75]])]
+    if name=="crescent":
+        # Single closed crescent contour: outer arc followed by the inner return arc.
+        outer_a=np.linspace(np.radians(55),np.radians(305),90)
+        inner_a=np.linspace(np.radians(300),np.radians(60),90)
+        outer=np.column_stack((100+76*np.cos(outer_a),100+80*np.sin(outer_a)))
+        inner=np.column_stack((125+66*np.cos(inner_a),100+69*np.sin(inner_a)))
+        return [poly(np.vstack((outer,inner)))]
+    if name=="heart":
+        t=np.linspace(0,2*np.pi,120); x=16*np.sin(t)**3; y=13*np.cos(t)-5*np.cos(2*t)-2*np.cos(3*t)-np.cos(4*t)
+        return [poly(np.column_stack((100+x*4.7,100-y*4.7)))]
+    return [regular(6)]
 
 
 def get_shape_render_points(shape_name, stroke_points):
-    """Create a clean version of the recognized shape in the user's area."""
-    pts = np.array(stroke_points, dtype=np.int32)
-    x, y, w, h = cv2.boundingRect(pts)
+    pts=np.asarray(stroke_points,dtype=np.int32)
+    x,y,w,h=cv2.boundingRect(pts)
+    if w<2 or h<2: return None
+    contours=[]
+    for template in _shape_template(shape_name.lower()):
+        q=template.copy()
+        q[:,0]=x+q[:,0]/200.0*w
+        q[:,1]=y+q[:,1]/200.0*h
+        contours.append(np.round(q).astype(np.int32))
+    return ("MULTI",contours)
 
-    # Keep the shape inside the drawing area.
-    if shape_name == "CIRCLE":
-        side = min(w, h)
-        cx = x + w // 2
-        cy = y + h // 2
-        radius = max(1, side // 2)
-        return ("CIRCLE", (cx, cy), radius)
 
-    if shape_name == "RECTANGLE":
-        return ("POLYGON", np.array([
-            [x, y], [x + w, y], [x + w, y + h], [x, y + h]
-        ], dtype=np.int32))
+def render_cv_debug_panel(cv_result, tile_w=180, tile_h=135):
+    stages=cv_result if isinstance(cv_result,dict) else getattr(cv_result,"stages",{})
+    keys=[("gray","Grayscale"),("binary","Binary"),("morph","Cleaned"),("roi","64x64 ROI")]
+    tiles=[]
+    for key,title in keys:
+        im=stages.get(key)
+        if im is None: tile=np.zeros((tile_h,tile_w,3),np.uint8)
+        else:
+            im=cv2.resize(im,(tile_w,tile_h),interpolation=cv2.INTER_NEAREST if key=="roi" else cv2.INTER_AREA)
+            tile=cv2.cvtColor(im,cv2.COLOR_GRAY2BGR) if im.ndim==2 else im.copy()
+        cv2.rectangle(tile,(0,0),(tile_w,22),(25,25,25),-1)
+        cv2.putText(tile,title,(6,15),cv2.FONT_HERSHEY_SIMPLEX,.42,(0,255,255),1,cv2.LINE_AA)
+        tiles.append(tile)
+    return np.vstack((np.hstack(tiles[:2]),np.hstack(tiles[2:])))
 
-    if shape_name == "TRIANGLE":
-        return ("POLYGON", np.array([
-            [x + w // 2, y],
-            [x + w, y + h],
-            [x, y + h]
-        ], dtype=np.int32))
 
-    if shape_name == "HEART":
-        template = SHAPE_TEMPLATES["HEART"].reshape(-1, 2).astype(np.float32)
-        tx_min, ty_min = template[:, 0].min(), template[:, 1].min()
-        tx_span = max(float(template[:, 0].max() - tx_min), 1e-6)
-        ty_span = max(float(template[:, 1].max() - ty_min), 1e-6)
-        template[:, 0] = (template[:, 0] - tx_min) / tx_span * w + x
-        template[:, 1] = (template[:, 1] - ty_min) / ty_span * h + y
-        return ("POLYGON", np.round(template).astype(np.int32))
+# ---------- CNN SHAPE RECOGNITION ----------
+def recognize_shape(stroke_points, color=None, thickness=None):
+    """Convert a completed stroke to a mask and classify it with the CNN."""
+    if cnn_predictor is None:
+        raise RuntimeError("CNN predictor has not been initialized.")
+    if canvas is None:
+        raise RuntimeError("Drawing canvas is not initialized.")
+    if stroke_points is None or len(stroke_points) < 2:
+        return None, 0.0, None
 
-    return None
+    height, width = canvas.shape[:2]
+    stroke_mask = np.zeros((height, width), dtype=np.uint8)
+    points = np.asarray(stroke_points, dtype=np.int32).reshape(-1, 1, 2)
+    line_width = max(5, int(thickness or brush_thickness))
+    cv2.polylines(stroke_mask, [points], False, 255, line_width, cv2.LINE_AA)
+    for point in points.reshape(-1, 2):
+        cv2.circle(
+            stroke_mask, tuple(map(int, point)),
+            max(2, line_width // 2), 255, -1, cv2.LINE_AA
+        )
+
+    return cnn_predictor.predict_stroke(
+        stroke_mask,
+        stroke_points=stroke_points,
+        confidence_threshold=CNN_CONFIDENCE_THRESHOLD,
+        heart_threshold=HEART_CONFIDENCE_THRESHOLD,
+    )
 
 
 def finish_stroke(hand_state):
@@ -419,8 +433,8 @@ def finish_stroke(hand_state):
             print(
                 f"[CNN+CV] No correction (conf: {confidence:.1%}; "
                 f"threshold: {CNN_CONFIDENCE_THRESHOLD:.0%}; "
-                f"edge_density: {cv_result.edge_density:.3f}, "
-                f"fill: {cv_result.fill_ratio:.3f})"
+                f"edge_density: {cv_result.get('edge_density', 0.0):.3f}, "
+                f"fill: {cv_result.get('fill_ratio', 0.0):.3f})"
             )
         else:
             print(
@@ -445,18 +459,18 @@ def finish_stroke(hand_state):
                 canvas, center, radius, hand_state.stroke_color,
                 hand_state.stroke_thickness, cv2.LINE_AA
             )
-        elif kind == "POLYGON":
-            polygon = rendered[1].reshape(-1, 1, 2)
-            cv2.polylines(
-                canvas, [polygon], True, hand_state.stroke_color,
-                hand_state.stroke_thickness, cv2.LINE_AA
-            )
+        elif kind == "MULTI":
+            for contour in rendered[1]:
+                cv2.polylines(
+                    canvas, [contour.reshape(-1, 1, 2)], True,
+                    hand_state.stroke_color, hand_state.stroke_thickness, cv2.LINE_AA
+                )
 
     if cv_result is not None:
         print(
             f"[CNN+CV] {shape_name} detected (conf: {confidence:.1%}, "
-            f"edge_density: {cv_result.edge_density:.3f}, "
-            f"fill: {cv_result.fill_ratio:.3f})"
+            f"edge_density: {cv_result.get('edge_density', 0.0):.3f}, "
+            f"fill: {cv_result.get('fill_ratio', 0.0):.3f})"
         )
     else:
         print(f"[CNN] {shape_name} detected (confidence: {confidence:.1%})")
@@ -465,8 +479,8 @@ def finish_stroke(hand_state):
         iot_bridge.publish_event(
             shape=shape_name,
             confidence=confidence,
-            edge_density=cv_result.edge_density if cv_result is not None else 0.0,
-            fill_ratio=cv_result.fill_ratio if cv_result is not None else 0.0,
+            edge_density=cv_result.get("edge_density", 0.0) if isinstance(cv_result, dict) else (cv_result.edge_density if cv_result is not None else 0.0),
+            fill_ratio=cv_result.get("fill_ratio", 0.0) if isinstance(cv_result, dict) else (cv_result.fill_ratio if cv_result is not None else 0.0),
             inference_ms=inference_ms,
             backend=cnn_predictor.backend if cnn_predictor is not None else "fp32",
         )
