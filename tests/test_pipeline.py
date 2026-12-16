@@ -10,6 +10,8 @@ from types import SimpleNamespace
 import unittest
 from pathlib import Path
 
+from unittest.mock import patch
+
 import cv2
 import numpy as np
 import torch
@@ -22,11 +24,12 @@ from cv_preprocessing import (
     sobel_edge_map,
     to_grayscale,
 )
-from hand_tracker import HandTracker
+from hand_tracker import DetectedHand, HandTracker
 from iot_bridge import IoTBridge
 from predictor import VisionDrawPredictor, has_heart_cleft
 from shape_cnn import SHAPE_CLASSES, ShapeCNN, synthesize_shape_image
 from shape_recognizer import ShapeRecognizer
+import visiondraw_ai
 
 REPO_DIR = Path(__file__).resolve().parent.parent
 ARTIFACTS_DIR = REPO_DIR / "artifacts"
@@ -477,6 +480,220 @@ class TestVisionDrawPipeline(unittest.TestCase):
                 cv2.polylines(canvas, [np.round(pts).astype(np.int32).reshape(-1, 1, 2)], False, (0, 0, 255), 6, cv2.LINE_AA)
                 lbl, cf, _ = pred.predict_stroke(canvas, stroke_points=pts)
                 self.assertEqual(lbl, "circle", msg=f"[{backend}] {name} got {lbl} ({cf:.2f})")
+
+    def test_hand_tracker_multi_hand_and_presence_confidence(self) -> None:
+        tracker = HandTracker(
+            max_num_hands=2,
+            min_detection_confidence=0.45,
+            min_tracking_confidence=0.45,
+            min_presence_confidence=0.45,
+        )
+        try:
+            self.assertEqual(tracker.max_num_hands, 2)
+            self.assertAlmostEqual(tracker.min_presence_confidence, 0.45)
+            bgr = np.zeros((120, 160, 3), dtype=np.uint8)
+            rgb = np.zeros((120, 160, 3), dtype=np.uint8)
+            self.assertEqual(tracker.detect_hands_and_draw(bgr, rgb), [])
+            self.assertIsNone(tracker.detect_and_draw(bgr, rgb))
+        finally:
+            tracker.close()
+
+    @staticmethod
+    def _make_pose_landmarks(
+        index_angle_deg: float = -90.0,
+        middle_extended: bool = False,
+        index_extended: bool = True,
+        forward_z: bool = False,
+    ) -> list[SimpleNamespace]:
+        lm = [SimpleNamespace(x=0.5, y=0.5, z=0.0) for _ in range(21)]
+        rad = np.deg2rad(index_angle_deg)
+        dx, dy = float(np.cos(rad)), float(np.sin(rad))
+
+        if forward_z:
+            # Pointing straight toward the camera (-z): 2D projection is foreshortened,
+            # while 3D wrist distance clearly separates extended tip from PIP.
+            lm[6] = SimpleNamespace(x=0.50, y=0.48, z=-0.09)
+            lm[8] = SimpleNamespace(x=0.50, y=0.47, z=-0.16)
+        elif index_extended:
+            lm[6] = SimpleNamespace(x=0.5 + 0.10 * dx, y=0.5 + 0.10 * dy, z=0.0)
+            lm[8] = SimpleNamespace(x=0.5 + 0.18 * dx, y=0.5 + 0.18 * dy, z=0.0)
+        else:
+            lm[6] = SimpleNamespace(x=0.5 + 0.10 * dx, y=0.5 + 0.10 * dy, z=0.0)
+            lm[8] = SimpleNamespace(x=0.5 + 0.08 * dx, y=0.5 + 0.08 * dy, z=0.0)
+
+        if middle_extended:
+            lm[10] = SimpleNamespace(x=0.52 + 0.10 * dx, y=0.5 + 0.10 * dy, z=0.0)
+            lm[12] = SimpleNamespace(x=0.52 + 0.18 * dx, y=0.5 + 0.18 * dy, z=0.0)
+        else:
+            # Curled/bent 90 degrees
+            lm[10] = SimpleNamespace(x=0.52 + 0.10 * dx, y=0.5 + 0.10 * dy, z=0.0)
+            lm[12] = SimpleNamespace(x=0.52 + 0.09 * dx, y=0.5 + 0.09 * dy, z=0.0)
+        return lm
+
+    def test_finger_extended_orientation_independent_and_forward_poses(self) -> None:
+        # Upright (-90 deg), sideways (0 deg), 45 deg down (+45 deg), straight down (+90 deg)
+        for angle in (-90.0, 0.0, 45.0, 90.0, 135.0):
+            pose_draw = self._make_pose_landmarks(index_angle_deg=angle, middle_extended=False)
+            self.assertTrue(visiondraw_ai.finger_extended(pose_draw, 8, 6))
+            self.assertFalse(visiondraw_ai.finger_extended(pose_draw, 12, 10))
+            self.assertEqual(visiondraw_ai.get_gesture(pose_draw), "DRAW")
+
+            pose_pause = self._make_pose_landmarks(index_angle_deg=angle, middle_extended=True)
+            self.assertEqual(visiondraw_ai.get_gesture(pose_pause), "PAUSE")
+
+        # Pointing straight forward toward camera (-z)
+        pose_fwd = self._make_pose_landmarks(forward_z=True, middle_extended=False)
+        self.assertTrue(visiondraw_ai.finger_extended(pose_fwd, 8, 6))
+        self.assertEqual(visiondraw_ai.get_gesture(pose_fwd), "DRAW")
+
+        # Curled fist -> IDLE
+        pose_idle = self._make_pose_landmarks(index_extended=False, middle_extended=False)
+        self.assertEqual(visiondraw_ai.get_gesture(pose_idle), "IDLE")
+
+    @staticmethod
+    def _mock_detected_hand(wx: float, wy: float, handedness: str) -> DetectedHand:
+        lm = [SimpleNamespace(x=wx, y=wy, z=0.0) for _ in range(21)]
+        return DetectedHand(landmarks=lm, handedness=handedness, score=0.95)
+
+    def test_match_hands_to_tracks_flips_duplicates_crossing_and_exit(self) -> None:
+        active = {
+            "Right": visiondraw_ai.HandDrawState(track_id="Right", handedness="Right", wrist=(0.25, 0.70)),
+            "Left": visiondraw_ai.HandDrawState(track_id="Left", handedness="Left", wrist=(0.75, 0.70)),
+        }
+
+        # 1) Handedness flips on Right hand while moving slightly, plus duplicate "Left" labels
+        dets_flip = [
+            self._mock_detected_hand(0.27, 0.69, "Left"),
+            self._mock_detected_hand(0.74, 0.71, "Left"),
+        ]
+        matched, disappeared = visiondraw_ai.match_hands_to_tracks(active, dets_flip)
+        self.assertEqual(disappeared, [])
+        by_tid = dict(matched)
+        self.assertAlmostEqual(by_tid["Right"].landmarks[0].x, 0.27)
+        self.assertAlmostEqual(by_tid["Left"].landmarks[0].x, 0.74)
+
+        # 2) Two hands cross near each other -> handedness tie-breaker keeps identity
+        active_cross = {
+            "Right": visiondraw_ai.HandDrawState(track_id="Right", handedness="Right", wrist=(0.48, 0.60)),
+            "Left": visiondraw_ai.HandDrawState(track_id="Left", handedness="Left", wrist=(0.52, 0.60)),
+        }
+        dets_cross = [
+            self._mock_detected_hand(0.51, 0.60, "Right"),
+            self._mock_detected_hand(0.49, 0.60, "Left"),
+        ]
+        matched_cross, disappeared_cross = visiondraw_ai.match_hands_to_tracks(active_cross, dets_cross)
+        self.assertEqual(disappeared_cross, [])
+        cross_map = dict(matched_cross)
+        self.assertEqual(cross_map["Right"].handedness, "Right")
+        self.assertEqual(cross_map["Left"].handedness, "Left")
+
+        # 3) One hand leaves, and a new hand enters far away (> MAX_HAND_MATCH_DIST)
+        dets_depart_and_new = [
+            self._mock_detected_hand(0.26, 0.70, "Right"),
+            self._mock_detected_hand(0.10, 0.20, "Left"),
+        ]
+        matched_dn, disappeared_dn = visiondraw_ai.match_hands_to_tracks(active, dets_depart_and_new)
+        self.assertEqual(disappeared_dn, ["Left"])
+        self.assertEqual({tid for tid, _ in matched_dn}, {"Right", "Left"})
+
+        # 4) Duplicate labels from scratch get distinct track IDs
+        fresh_dups, _ = visiondraw_ai.match_hands_to_tracks(
+            {},
+            [self._mock_detected_hand(0.2, 0.7, "Right"), self._mock_detected_hand(0.8, 0.7, "Right")],
+        )
+        self.assertEqual(len({tid for tid, _ in fresh_dups}), 2)
+
+    def test_concurrent_two_hand_drawing_and_smart_shape_isolation(self) -> None:
+        orig_canvas = visiondraw_ai.canvas
+        orig_predictor = visiondraw_ai.cnn_predictor
+        orig_shape_enabled = visiondraw_ai.state["shape_enabled"]
+        orig_eraser = visiondraw_ai.state["eraser"]
+        try:
+            visiondraw_ai.canvas = np.zeros((480, 640, 3), dtype=np.uint8)
+            visiondraw_ai.cnn_predictor = VisionDrawPredictor()
+            visiondraw_ai.state["shape_enabled"] = True
+            visiondraw_ai.state["eraser"] = False
+            visiondraw_ai.is_eraser = False
+
+            t = np.linspace(0, 2 * np.pi, 40, endpoint=False)
+            circle_pts = [(int(160 + 60 * np.cos(a)), int(240 + 60 * np.sin(a))) for a in t]
+            layer_a = np.zeros_like(visiondraw_ai.canvas)
+            cv2.polylines(
+                layer_a,
+                [np.asarray(circle_pts, dtype=np.int32).reshape(-1, 1, 2)],
+                True,
+                (0, 0, 255),
+                6,
+                cv2.LINE_AA,
+            )
+            hand_a = visiondraw_ai.HandDrawState(
+                track_id="Right",
+                handedness="Right",
+                is_drawing=True,
+                current_stroke=list(circle_pts),
+                current_raw_stroke=list(circle_pts),
+                stroke_layer=layer_a,
+                stroke_color=(0, 0, 255),
+                stroke_thickness=6,
+            )
+
+            line_pts = [(420 + i * 3, 180 + i * 3) for i in range(15)]
+            layer_b = np.zeros_like(visiondraw_ai.canvas)
+            cv2.polylines(
+                layer_b,
+                [np.asarray(line_pts, dtype=np.int32).reshape(-1, 1, 2)],
+                False,
+                (0, 200, 0),
+                6,
+                cv2.LINE_AA,
+            )
+            hand_b = visiondraw_ai.HandDrawState(
+                track_id="Left",
+                handedness="Left",
+                is_drawing=True,
+                current_stroke=list(line_pts),
+                current_raw_stroke=list(line_pts),
+                stroke_layer=layer_b,
+                stroke_color=(0, 200, 0),
+                stroke_thickness=6,
+            )
+
+            # Finish Hand A first: snaps circle onto canvas without touching Hand B's layer
+            visiondraw_ai.finish_stroke(hand_a)
+            self.assertFalse(hand_a.is_drawing)
+            self.assertIsNone(hand_a.stroke_layer)
+            self.assertEqual(visiondraw_ai.last_completed_shape, "CIRCLE")
+            self.assertTrue(hand_b.is_drawing)
+            self.assertGreater(int(hand_b.stroke_layer.max()), 0)
+
+            # Finish Hand B: commits its green stroke onto canvas alongside Hand A's red circle
+            visiondraw_ai.finish_stroke(hand_b)
+            self.assertFalse(hand_b.is_drawing)
+            self.assertIsNone(hand_b.stroke_layer)
+            # Both red (Hand A) and green (Hand B) strokes exist on canvas
+            self.assertGreater(int(visiondraw_ai.canvas[:, :320, 2].max()), 150)
+            self.assertGreater(int(visiondraw_ai.canvas[:, 320:, 1].max()), 150)
+            # No stray bridge connecting the two hands in the gap x=[280..360]
+            self.assertEqual(int(visiondraw_ai.canvas[:, 280:360].max()), 0)
+        finally:
+            visiondraw_ai.canvas = orig_canvas
+            visiondraw_ai.cnn_predictor = orig_predictor
+            visiondraw_ai.state["shape_enabled"] = orig_shape_enabled
+            visiondraw_ai.state["eraser"] = orig_eraser
+            visiondraw_ai.is_eraser = orig_eraser
+
+    def test_camera_open_failure_exits_cleanly_with_nonzero_code(self) -> None:
+        class _UnopenedCap:
+            def isOpened(self) -> bool:
+                return False
+
+            def release(self) -> None:
+                pass
+
+        with patch.object(visiondraw_ai.cv2, "VideoCapture", return_value=_UnopenedCap()):
+            with self.assertRaises(SystemExit) as ctx:
+                visiondraw_ai.main([])
+        self.assertEqual(ctx.exception.code, 1)
 
 
 if __name__ == "__main__":
