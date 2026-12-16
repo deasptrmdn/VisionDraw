@@ -29,7 +29,7 @@ class IoTBridge:
 
     def __init__(
         self,
-        broker: str = "broker.emqx.io",
+        broker: str = "broker.hivemq.com",
         port: int = 1883,
         device_id: str = "edge01",
         enabled: bool = False,

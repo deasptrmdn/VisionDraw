@@ -27,7 +27,7 @@ HEART_CONFIDENCE_THRESHOLD = 0.60
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="VisionDraw AI - CNN Smart Shapes")
     parser.add_argument("--iot", action="store_true", help="Enable non-blocking MQTT IoT bridge (LO4)")
-    parser.add_argument("--broker", default="broker.emqx.io", help="MQTT broker hostname")
+    parser.add_argument("--broker", default="broker.hivemq.com", help="MQTT broker hostname")
     parser.add_argument("--port", type=int, default=1883, help="MQTT broker TCP port")
     parser.add_argument("--device-id", default="edge01", help="Edge device identifier for MQTT topics")
     parser.add_argument("--backend", choices=["fp32", "int8"], default="fp32", help="Model precision backend")

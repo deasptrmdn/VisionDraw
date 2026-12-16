@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>VisionDraw Edge IoT Dashboard</title>
-  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <script src="https://unpkg.com/mqtt@5/dist/mqtt.min.js" onerror="const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/mqtt@5/dist/mqtt.min.js';document.head.appendChild(s);"></script>
   <style>
     :root {
       --bg: #0f172a;
@@ -60,6 +60,7 @@
       background: #334155;
     }
     .pill.online { background: rgba(34, 197, 94, 0.2); color: var(--ok); }
+    .pill.connecting { background: rgba(245, 158, 11, 0.2); color: var(--warn); }
     .pill.offline { background: rgba(239, 68, 68, 0.2); color: var(--bad); }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
     .card {
@@ -103,7 +104,7 @@
         <div class="sub">Real-time MQTT shape events, edge telemetry, and remote control (LO4)</div>
       </div>
       <div class="controls">
-        <input id="brokerUrl" value="wss://broker.emqx.io:8084/mqtt" size="26" title="MQTT WebSocket URL" />
+        <input id="brokerUrl" value="wss://broker.hivemq.com:8884/mqtt" size="26" title="MQTT WebSocket URL" />
         <input id="deviceId" value="edge01" size="8" title="Device ID" />
         <button id="connectBtn" class="btn-primary">Connect</button>
         <span id="statusPill" class="pill offline">DISCONNECTED</span>
@@ -208,32 +209,73 @@
       ctx.fillText("Blue: FPS (0-60)   Amber: Inference ms (0-40)", 12, 16);
     }
 
-    function setConnected(ok) {
+    let lastError = "";
+
+    function setStatus(mode, detail) {
       const pill = document.getElementById("statusPill");
-      pill.textContent = ok ? "CONNECTED" : "DISCONNECTED";
-      pill.className = ok ? "pill online" : "pill offline";
-      document.getElementById("connectBtn").textContent = ok ? "Disconnect" : "Connect";
+      const btn = document.getElementById("connectBtn");
+      const cmdStatus = document.getElementById("cmdStatus");
+      const dev = document.getElementById("deviceId").value.trim() || "edge01";
+
+      if (mode === "connected") {
+        lastError = "";
+        pill.textContent = "CONNECTED";
+        pill.className = "pill online";
+        btn.textContent = "Disconnect";
+        cmdStatus.textContent = `Publishes to visiondraw/${dev}/cmd`;
+      } else if (mode === "connecting") {
+        lastError = "";
+        pill.textContent = "CONNECTING...";
+        pill.className = "pill connecting";
+        btn.textContent = "Cancel";
+        cmdStatus.textContent = `Connecting to broker...`;
+      } else if (mode === "error") {
+        lastError = detail || "Broker connection failed";
+        pill.textContent = "ERROR";
+        pill.className = "pill offline";
+        btn.textContent = "Connect";
+        cmdStatus.textContent = `Error: ${lastError}`;
+      } else {
+        pill.textContent = "DISCONNECTED";
+        pill.className = "pill offline";
+        btn.textContent = "Connect";
+        cmdStatus.textContent = `Publishes to visiondraw/${dev}/cmd`;
+      }
     }
 
     function connectMqtt() {
       if (client) {
         client.end(true);
         client = null;
-        setConnected(false);
+        setStatus("disconnected");
+        return;
+      }
+      if (typeof mqtt === "undefined") {
+        setStatus("error", "MQTT library failed to load");
         return;
       }
       const url = document.getElementById("brokerUrl").value.trim();
       const dev = document.getElementById("deviceId").value.trim() || "edge01";
       document.getElementById("devLabel").textContent = dev;
-      document.getElementById("cmdStatus").textContent = `Publishes to visiondraw/${dev}/cmd`;
+      setStatus("connecting");
 
-      client = mqtt.connect(url, { reconnectPeriod: 3000 });
+      client = mqtt.connect(url, { reconnectPeriod: 3000, connectTimeout: 8000 });
       client.on("connect", () => {
-        setConnected(true);
+        setStatus("connected");
         client.subscribe(`visiondraw/${dev}/events`);
         client.subscribe(`visiondraw/${dev}/telemetry`);
       });
-      client.on("close", () => setConnected(false));
+      client.on("reconnect", () => {
+        if (!lastError) setStatus("connecting");
+      });
+      client.on("error", (err) => {
+        setStatus("error", (err && err.message) ? err.message : "Broker connection failed");
+      });
+      client.on("close", () => {
+        if (client && !lastError) {
+          setStatus("disconnected");
+        }
+      });
       client.on("message", (topic, payload) => {
         let data;
         try { data = JSON.parse(payload.toString()); } catch { return; }
