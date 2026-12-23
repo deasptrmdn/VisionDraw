@@ -8,10 +8,11 @@ from pathlib import Path
 import cv2
 import numpy as np
 import torch
+from predictor import DEFAULT_MODEL_PATH
 from visiondraw_ai import _shape_template, get_shape_render_points
 
 ROOT = Path(__file__).resolve().parent
-CHECKPOINT = ROOT / "models" / "visiondraw_geometric_50_best.pt"
+CHECKPOINT = DEFAULT_MODEL_PATH
 PREVIEW = ROOT / "models" / "geometric_50_renderer_preview.png"
 
 def main():

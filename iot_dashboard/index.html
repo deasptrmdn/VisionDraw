@@ -94,6 +94,13 @@
     table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.86rem; }
     th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
     th { color: var(--muted); font-weight: 600; }
+    .presets-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+    .tab-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .tab-btn { padding: 5px 10px; font-size: 0.78rem; background: #0f172a; color: var(--muted); border: 1px solid var(--border); border-radius: 6px; }
+    .tab-btn.active { background: var(--accent); color: #0f172a; border-color: var(--accent); }
+    .preset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; margin-top: 12px; }
+    .preset-item { background: #0f172a; border: 1px solid var(--border); border-radius: 8px; padding: 8px 6px; text-align: center; font-size: 0.74rem; color: var(--muted); display: flex; flex-direction: column; align-items: center; gap: 4px; }
+    .preset-item strong { color: var(--text); font-weight: 600; font-size: 0.72rem; }
   </style>
 </head>
 <body>
@@ -172,6 +179,19 @@
         <tbody id="eventBody"></tbody>
       </table>
     </div>
+    <div class="card">
+      <div class="presets-header">
+        <div>
+          <div class="label">Supported Shape Presets (50 Classes)</div>
+          <div class="meta">Draw with 1 finger, Pause with 2 fingers, Commit with 5 fingers (Open Palm)</div>
+        </div>
+        <button id="togglePresetsBtn" type="button">Hide Presets</button>
+      </div>
+      <div id="presetsBody">
+        <div class="tab-row" id="presetTabs"></div>
+        <div class="preset-grid" id="presetGrid"></div>
+      </div>
+    </div>
   </div>
 
   <script>
@@ -179,12 +199,20 @@
     const fpsHistory = [];
     const latHistory = [];
 
-    const SHAPES = {
-      HEART: '<svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="#f43f5e" stroke-width="2"><path d="M12 21s-7-4.5-9.5-9A5.5 5.5 0 0 1 12 6.5 5.5 5.5 0 0 1 21.5 12C19 16.5 12 21 12 21z"/></svg>',
-      CIRCLE: '<svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2"><circle cx="12" cy="12" r="8"/></svg>',
-      RECTANGLE: '<svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2"><rect x="4" y="4" width="16" height="16"/></svg>',
-      TRIANGLE: '<svg width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2"><polygon points="12,4 21,20 3,20"/></svg>',
-    };
+    const PRESET_CATEGORIES = [["Circles",["circle","ellipse","semicircle","quarter_circle","ring"]],["Triangles",["triangle","right_triangle","inverted_triangle","equilateral_triangle","isosceles_triangle"]],["Quads",["square","rectangle","rounded_rectangle","parallelogram","rhombus","trapezoid","kite"]],["Polygons",["pentagon","hexagon","heptagon","octagon","nonagon","decagon"]],["3D & Misc",["gear","cube","cylinder","cone","pyramid","hexagram","bowtie","hourglass","teardrop","clover"]],["Stars",["4_point_star","5_point_star","6_point_star","7_point_star","8_point_star","10_point_star","12_point_star"]],["Symbols",["cross","x_shape","chevron","arrow_up","arrow_down","arrow_left","arrow_right","double_arrow","crescent","heart"]]];
+    const SHAPE_POLYLINES = {"circle":[[[21.0,12.0],[21.0,13.1],[20.6,14.7],[19.9,16.3],[19.0,17.8],[17.8,19.0],[16.9,19.6],[15.2,20.3],[13.6,20.8],[12.0,21.0],[10.4,20.8],[8.8,20.3],[7.7,19.9],[6.2,19.0],[5.0,17.8],[4.1,16.3],[3.4,14.7],[3.0,13.1],[3.0,12.0],[3.2,10.4],[3.7,8.8],[4.4,7.1],[5.5,5.9],[6.8,4.8],[7.7,4.1],[9.3,3.4],[10.9,3.0],[12.5,3.0],[14.2,3.4],[15.8,3.9],[16.9,4.4],[18.1,5.5],[19.2,6.8],[20.1,8.2],[20.6,9.8],[21.0,11.5]]],"ellipse":[[[21.0,12.0],[21.0,13.1],[20.6,14.7],[19.9,16.3],[19.0,17.8],[17.8,19.0],[16.9,19.6],[15.2,20.3],[13.6,20.8],[12.0,21.0],[10.4,20.8],[8.8,20.3],[7.7,19.9],[6.2,19.0],[5.0,17.8],[4.1,16.3],[3.4,14.7],[3.0,13.1],[3.0,12.0],[3.2,10.4],[3.7,8.8],[4.4,7.1],[5.5,5.9],[6.8,4.8],[7.7,4.1],[9.3,3.4],[10.9,3.0],[12.5,3.0],[14.2,3.4],[15.8,3.9],[16.9,4.4],[18.1,5.5],[19.2,6.8],[20.1,8.2],[20.6,9.8],[21.0,11.5]]],"semicircle":[[[3.0,21.0],[3.0,19.9],[3.0,18.7],[3.4,16.5],[3.5,15.2],[3.9,13.3],[4.1,12.2],[4.8,10.2],[5.2,9.3],[5.9,7.7],[6.4,7.0],[7.3,5.5],[7.9,5.0],[8.4,4.6],[9.5,3.7],[10.0,3.4],[11.1,3.0],[11.6,3.0],[12.9,3.0],[13.4,3.2],[14.5,3.7],[15.1,4.1],[16.1,5.0],[16.7,5.5],[17.2,6.2],[18.1,7.7],[18.5,8.4],[19.2,10.2],[19.6,11.1],[20.1,13.3],[20.3,14.2],[20.6,16.5],[20.8,17.6],[21.0,19.9],[21.0,21.0],[3.0,21.0]]],"quarter_circle":[[[3.0,3.0],[3.7,3.0],[4.4,3.0],[5.2,3.2],[5.9,3.2],[6.6,3.4],[8.0,3.7],[8.8,3.9],[9.3,4.1],[10.0,4.4],[10.7,4.8],[11.3,5.0],[12.5,5.7],[13.3,6.2],[13.8,6.6],[14.3,7.1],[14.9,7.5],[15.4,8.0],[16.5,9.1],[16.9,9.7],[17.4,10.2],[17.8,10.7],[18.3,11.5],[18.7,12.0],[19.2,13.3],[19.6,14.0],[19.9,14.7],[20.1,15.2],[20.3,16.0],[20.5,16.7],[20.8,18.1],[20.8,18.8],[21.0,19.6],[21.0,20.3],[21.0,21.0],[3.0,3.0]]],"ring":[[[21.0,12.0],[21.0,13.1],[20.6,14.7],[19.9,16.3],[19.0,17.8],[17.8,19.0],[16.9,19.6],[15.2,20.3],[13.6,20.8],[12.0,21.0],[10.4,20.8],[8.8,20.3],[7.7,19.9],[6.2,19.0],[5.0,17.8],[4.1,16.3],[3.4,14.7],[3.0,13.1],[3.0,12.0],[3.2,10.4],[3.7,8.8],[4.4,7.1],[5.5,5.9],[6.8,4.8],[7.7,4.1],[9.3,3.4],[10.9,3.0],[12.5,3.0],[14.2,3.4],[15.8,3.9],[16.9,4.4],[18.1,5.5],[19.2,6.8],[20.1,8.2],[20.6,9.8],[21.0,11.5]],[[16.7,12.0],[16.5,12.5],[16.3,13.4],[16.1,14.2],[15.6,14.9],[14.9,15.6],[14.5,16.0],[13.6,16.3],[12.9,16.5],[12.0,16.7],[11.1,16.5],[10.4,16.3],[9.8,16.1],[9.1,15.6],[8.4,14.9],[7.9,14.2],[7.7,13.4],[7.5,12.5],[7.3,12.0],[7.5,11.1],[7.7,10.4],[8.0,9.5],[8.6,8.8],[9.3,8.2],[9.8,7.9],[10.6,7.7],[11.5,7.5],[12.4,7.3],[13.1,7.5],[14.0,7.9],[14.5,8.0],[15.2,8.6],[15.8,9.3],[16.1,10.0],[16.5,10.9],[16.7,11.6]]],"triangle":[[[11.6,3.0],[21.0,21.0],[3.0,18.1]]],"right_triangle":[[[3.0,3.0],[3.0,21.0],[21.0,21.0]]],"inverted_triangle":[[[3.0,3.0],[21.0,3.0],[12.0,21.0]]],"equilateral_triangle":[[[12.0,3.0],[21.0,21.0],[3.0,21.0]]],"isosceles_triangle":[[[12.0,3.0],[21.0,21.0],[3.0,21.0]]],"square":[[[3.0,3.0],[21.0,3.0],[21.0,21.0],[3.0,21.0]]],"rectangle":[[[3.0,3.0],[21.0,3.0],[21.0,21.0],[3.0,21.0]]],"rounded_rectangle":[[[18.3,3.0],[18.5,3.0],[19.2,3.2],[19.7,3.4],[19.9,3.5],[20.5,4.1],[20.6,4.6],[20.8,4.8],[21.0,5.5],[21.0,18.3],[21.0,18.5],[20.8,19.2],[20.6,19.7],[20.5,19.9],[19.9,20.5],[19.4,20.6],[19.2,20.8],[18.5,21.0],[5.7,21.0],[5.2,21.0],[4.8,20.8],[4.3,20.6],[3.9,20.1],[3.5,19.9],[3.4,19.4],[3.0,18.8],[3.0,18.5],[3.0,5.7],[3.0,5.2],[3.2,4.8],[3.4,4.3],[3.9,3.9],[4.1,3.5],[4.6,3.4],[5.2,3.0],[5.7,3.0]]],"parallelogram":[[[7.0,3.0],[21.0,3.0],[17.0,21.0],[3.0,21.0]]],"rhombus":[[[12.0,3.0],[21.0,12.0],[12.0,21.0],[3.0,12.0]]],"trapezoid":[[[7.0,3.0],[17.0,3.0],[21.0,21.0],[3.0,21.0]]],"kite":[[[12.0,3.0],[21.0,10.0],[12.0,21.0],[3.0,10.0]]],"pentagon":[[[12.0,3.0],[21.0,9.8],[17.6,21.0],[6.4,21.0],[3.0,9.8]]],"hexagon":[[[12.0,3.0],[21.0,7.5],[21.0,16.5],[12.0,21.0],[3.0,16.5],[3.0,7.5]]],"heptagon":[[[12.0,3.0],[19.2,6.6],[21.0,14.5],[16.0,21.0],[8.0,21.0],[3.0,14.5],[4.8,6.6]]],"octagon":[[[12.0,3.0],[18.3,5.7],[21.0,12.0],[18.3,18.3],[12.0,21.0],[5.7,18.3],[3.0,12.0],[5.7,5.7]]],"nonagon":[[[12.0,3.0],[17.9,5.2],[21.0,10.7],[19.9,16.9],[15.1,21.0],[8.9,21.0],[4.1,16.9],[3.0,10.7],[6.1,5.2]]],"decagon":[[[12.0,3.0],[17.6,4.8],[21.0,9.3],[21.0,14.7],[17.6,19.2],[12.0,21.0],[6.4,19.2],[3.0,14.7],[3.0,9.3],[6.4,4.8]]],"gear":[[[12.0,3.0],[13.3,3.0],[13.8,5.2],[16.5,4.3],[17.4,4.8],[17.0,7.0],[19.7,7.5],[20.3,8.6],[18.8,10.2],[21.0,12.0],[21.0,13.3],[18.8,13.8],[19.7,16.5],[19.2,17.4],[17.0,17.0],[16.5,19.7],[15.4,20.3],[13.8,18.8],[12.0,21.0],[10.7,21.0],[10.2,18.8],[7.5,19.7],[6.6,19.2],[7.0,17.0],[4.3,16.5],[3.7,15.4],[5.2,13.8],[3.0,12.0],[3.0,10.7],[5.2,10.2],[4.3,7.5],[4.8,6.6],[7.0,7.0],[7.5,4.3],[8.6,3.7],[11.1,5.0]]],"cube":[[[3.0,6.8],[11.6,3.0],[21.0,6.8],[12.4,10.9],[3.0,6.8],[3.0,16.9],[12.4,21.0],[21.0,16.9],[21.0,6.8],[12.4,10.9],[12.4,21.0]]],"cylinder":[[[3.0,6.6],[3.0,17.4],[12.0,21.0],[21.0,17.4],[21.0,6.6],[12.0,3.0]],[[21.0,6.6],[21.0,7.0],[20.6,7.5],[19.9,8.0],[19.0,8.4],[17.8,8.8],[16.9,9.1],[15.2,9.3],[13.6,9.5],[12.0,9.5],[10.4,9.5],[8.8,9.3],[7.7,9.1],[6.2,8.8],[5.0,8.4],[4.1,8.0],[3.4,7.5],[3.0,7.0],[3.0,6.6],[3.2,6.1],[3.7,5.5],[4.4,5.0],[5.5,4.6],[6.8,4.3],[7.7,4.1],[9.3,3.9],[10.9,3.7],[12.5,3.7],[14.2,3.9],[15.8,4.1],[16.9,4.1],[18.1,4.4],[19.2,5.0],[20.1,5.3],[20.6,5.9],[21.0,6.4]]],"cone":[[[12.0,3.0],[3.0,19.0],[21.0,19.0]],[[21.0,19.0],[21.0,19.2],[20.6,19.6],[19.9,19.9],[19.0,20.3],[17.8,20.5],[16.9,20.6],[15.2,20.8],[13.6,21.0],[12.0,21.0],[10.4,21.0],[8.8,20.8],[7.7,20.8],[6.2,20.5],[5.0,20.3],[4.1,19.9],[3.4,19.6],[3.0,19.2],[3.0,19.0],[3.2,18.5],[3.7,18.1],[4.4,17.9],[5.5,17.6],[6.8,17.2],[7.7,17.2],[9.3,17.0],[10.9,16.9],[12.5,16.9],[14.2,17.0],[15.8,17.0],[16.9,17.2],[18.1,17.4],[19.2,17.8],[20.1,18.1],[20.6,18.5],[21.0,18.8]]],"pyramid":[[[12.0,3.0],[3.0,21.0],[21.0,21.0],[12.0,3.0],[12.0,13.3],[3.0,21.0],[12.0,13.3],[21.0,21.0]]],"hexagram":[[[12.0,3.0],[21.0,17.8],[3.0,17.8]],[[12.0,21.0],[3.0,6.2],[21.0,6.2]]],"bowtie":[[[3.0,3.0],[12.0,12.0],[21.0,3.0],[21.0,21.0],[12.0,12.0],[3.0,21.0]]],"hourglass":[[[3.0,3.0],[21.0,3.0],[12.0,12.0],[21.0,21.0],[3.0,21.0],[12.0,12.0]]],"teardrop":[[[12.0,3.0],[14.2,3.9],[16.0,5.0],[17.6,6.4],[19.0,7.9],[20.1,9.3],[20.6,10.9],[21.0,12.5],[20.8,14.0],[20.3,15.2],[19.6,16.7],[18.7,17.8],[17.8,18.7],[16.9,19.6],[15.8,20.1],[14.7,20.6],[13.6,20.8],[12.5,21.0],[11.5,21.0],[10.4,20.8],[9.3,20.6],[8.2,20.1],[7.1,19.6],[6.2,18.7],[5.3,17.8],[4.4,16.7],[3.7,15.2],[3.2,14.0],[3.0,12.5],[3.2,11.1],[3.9,9.5],[4.8,8.0],[6.1,6.6],[7.7,5.3],[9.5,4.1],[11.5,3.2]]],"clover":[[[21.0,12.0],[20.6,13.4],[19.6,14.5],[17.8,15.4],[16.7,15.8],[15.8,16.7],[15.4,17.8],[14.7,19.2],[13.4,20.6],[12.0,21.0],[10.2,20.3],[9.3,19.2],[8.6,17.8],[8.0,16.5],[7.3,15.8],[5.7,15.2],[4.4,14.5],[3.4,13.4],[3.0,11.5],[3.7,10.2],[5.3,9.1],[6.6,8.6],[7.5,8.0],[8.4,7.0],[8.8,5.7],[9.8,4.1],[11.1,3.2],[12.5,3.0],[14.2,4.1],[14.9,5.3],[15.6,7.0],[16.1,7.9],[17.0,8.4],[18.7,9.1],[19.9,9.8],[21.0,11.5]]],"4_point_star":[[[12.0,3.0],[14.7,9.3],[21.0,12.0],[14.7,14.7],[12.0,21.0],[9.3,14.7],[3.0,12.0],[9.3,9.3]]],"5_point_star":[[[12.0,3.0],[14.3,9.5],[21.0,9.8],[16.0,14.3],[17.6,21.0],[12.0,17.2],[6.4,21.0],[8.0,14.3],[3.0,9.8],[9.7,9.5]]],"6_point_star":[[[12.0,3.0],[14.2,8.6],[21.0,7.5],[16.5,12.0],[21.0,16.5],[14.2,15.4],[12.0,21.0],[9.8,15.4],[3.0,16.5],[7.5,12.0],[3.0,7.5],[9.8,8.6]]],"7_point_star":[[[12.0,3.0],[13.8,8.8],[19.2,6.6],[16.0,11.6],[21.0,14.5],[15.1,15.1],[16.0,21.0],[12.0,16.5],[8.0,21.0],[8.9,15.1],[3.0,14.5],[8.2,11.6],[4.8,6.6],[10.2,8.8]]],"8_point_star":[[[12.0,3.0],[13.4,8.4],[18.3,5.7],[15.6,10.6],[21.0,12.0],[15.6,13.4],[18.3,18.3],[13.4,15.6],[12.0,21.0],[10.6,15.6],[5.7,18.3],[8.4,13.4],[3.0,12.0],[8.4,10.6],[5.7,5.7],[10.6,8.4]]],"10_point_star":[[[12.0,3.0],[13.3,8.4],[17.6,4.8],[15.2,9.7],[21.0,9.3],[16.1,12.0],[21.0,14.7],[15.2,14.3],[17.6,19.2],[13.3,15.6],[12.0,21.0],[10.7,15.6],[6.4,19.2],[8.8,14.3],[3.0,14.7],[7.9,12.0],[3.0,9.3],[8.8,9.7],[6.4,4.8],[10.7,8.4]]],"12_point_star":[[[12.0,3.0],[13.1,8.2],[16.5,4.3],[14.7,9.3],[19.7,7.5],[15.8,10.9],[21.0,12.0],[15.8,13.1],[19.7,16.5],[14.7,14.7],[16.5,19.7],[13.1,15.8],[12.0,21.0],[10.9,15.8],[7.5,19.7],[9.3,14.7],[4.3,16.5],[8.2,13.1],[3.0,12.0],[8.2,10.9],[4.3,7.5],[9.3,9.3],[7.5,4.3],[10.9,8.2]]],"cross":[[[9.1,3.0],[14.9,3.0],[14.9,9.1],[21.0,9.1],[21.0,14.9],[14.9,14.9],[14.9,21.0],[9.1,21.0],[9.1,14.9],[3.0,14.9],[3.0,9.1],[9.1,9.1]]],"x_shape":[[[4.1,3.0],[12.0,9.1],[19.9,3.0],[21.0,4.1],[13.6,12.0],[21.0,19.9],[19.9,21.0],[12.0,13.6],[4.1,21.0],[3.0,19.9],[10.4,12.0],[3.0,4.1]]],"chevron":[[[3.0,3.0],[12.0,13.1],[21.0,3.0],[21.0,10.9],[12.0,21.0],[3.0,10.9]]],"arrow_up":[[[12.0,3.0],[21.0,11.1],[15.6,11.1],[15.6,21.0],[8.4,21.0],[8.4,11.1],[3.0,11.1]]],"arrow_down":[[[12.0,21.0],[21.0,12.9],[15.6,12.9],[15.6,3.0],[8.4,3.0],[8.4,12.9],[3.0,12.9]]],"arrow_left":[[[3.0,12.0],[11.1,3.0],[11.1,8.4],[21.0,8.4],[21.0,15.6],[11.1,15.6],[11.1,21.0]]],"arrow_right":[[[21.0,12.0],[12.9,21.0],[12.9,15.6],[3.0,15.6],[3.0,8.4],[12.9,8.4],[12.9,3.0]]],"double_arrow":[[[12.0,3.0],[21.0,9.3],[16.1,9.3],[16.1,14.7],[21.0,14.7],[12.0,21.0],[3.0,14.7],[7.9,14.7],[7.9,9.3],[3.0,9.3]]],"crescent":[[[19.0,19.4],[16.9,20.5],[14.5,21.0],[12.0,21.0],[9.5,20.5],[7.3,19.4],[5.5,17.9],[4.1,16.0],[3.2,14.0],[3.0,11.3],[3.5,9.1],[4.6,7.1],[6.2,5.5],[8.2,4.3],[10.4,3.4],[12.9,3.0],[15.4,3.2],[17.8,3.9],[20.3,5.0],[18.3,4.4],[16.1,4.3],[14.2,4.6],[12.2,5.2],[10.6,6.2],[9.1,7.7],[8.2,9.3],[7.7,11.1],[7.9,13.3],[8.4,15.1],[9.5,16.7],[10.9,17.9],[12.5,19.0],[14.5,19.6],[16.7,19.7],[18.7,19.6],[21.0,18.7]]],"heart":[[[12.0,7.3],[12.0,7.0],[12.2,6.2],[13.1,4.6],[14.2,3.7],[16.1,3.0],[17.8,3.2],[19.4,4.1],[20.6,6.1],[21.0,7.9],[20.5,10.4],[19.4,12.2],[17.8,13.8],[15.8,16.0],[14.2,17.4],[12.9,19.0],[12.2,20.1],[12.0,20.8],[12.0,21.0],[12.0,20.6],[11.5,19.4],[10.6,18.3],[9.3,16.9],[7.3,14.9],[5.7,13.3],[3.9,10.9],[3.2,9.1],[3.0,7.3],[3.9,5.0],[5.2,3.7],[7.3,3.0],[8.8,3.2],[10.2,3.9],[11.5,5.3],[11.8,6.4],[12.0,7.3]]]};
+    const SHAPE_LABELS = {"circle":"Circle","ellipse":"Ellipse","semicircle":"Semicircle","quarter_circle":"Quarter Circle","ring":"Ring","triangle":"Triangle","right_triangle":"Right Triangle","inverted_triangle":"Inverted Triangle","equilateral_triangle":"Equilateral Triangle","isosceles_triangle":"Isosceles Triangle","square":"Square","rectangle":"Rectangle","rounded_rectangle":"Rounded Rectangle","parallelogram":"Parallelogram","rhombus":"Rhombus","trapezoid":"Trapezoid","kite":"Kite","pentagon":"Pentagon","hexagon":"Hexagon","heptagon":"Heptagon","octagon":"Octagon","nonagon":"Nonagon","decagon":"Decagon","gear":"Gear","cube":"Cube","cylinder":"Cylinder","cone":"Cone","pyramid":"Pyramid","hexagram":"Hexagram","bowtie":"Bowtie","hourglass":"Hourglass","teardrop":"Teardrop","clover":"Clover","4_point_star":"4-Point Star","5_point_star":"5-Point Star","6_point_star":"6-Point Star","7_point_star":"7-Point Star","8_point_star":"8-Point Star","10_point_star":"10-Point Star","12_point_star":"12-Point Star","cross":"Cross","x_shape":"X Shape","chevron":"Chevron","arrow_up":"Arrow Up","arrow_down":"Arrow Down","arrow_left":"Arrow Left","arrow_right":"Arrow Right","double_arrow":"Double Arrow","crescent":"Crescent","heart":"Heart"};
+
+    function renderShapeSvg(shapeName, size = 46, color = "#38bdf8") {
+      const key = String(shapeName || "").toLowerCase();
+      const polys = SHAPE_POLYLINES[key];
+      if (!polys) return "";
+      const paths = polys.map(pts => {
+        const pointsAttr = pts.map(p => `${p[0]},${p[1]}`).join(" ");
+        return `<polygon points="${pointsAttr}" />`;
+      }).join("");
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="1.8" stroke-linejoin="round">${paths}</svg>`;
+    }
 
     function drawChart() {
       const canvas = document.getElementById("sparkline");
@@ -291,7 +319,7 @@
         } else if (topic.endsWith("/events")) {
           const shape = String(data.shape || "UNKNOWN").toUpperCase();
           document.getElementById("shapeName").textContent = shape;
-          document.getElementById("shapeSvg").innerHTML = SHAPES[shape] || "";
+          document.getElementById("shapeSvg").innerHTML = renderShapeSvg(shape, 46, "#38bdf8");
           document.getElementById("shapeMeta").textContent =
             `Confidence: ${(Number(data.confidence) * 100).toFixed(1)}% | Inference: ${Number(data.inference_ms).toFixed(2)} ms`;
           document.getElementById("cvMeta").textContent =
@@ -325,6 +353,30 @@
     document.getElementById("connectBtn").addEventListener("click", connectMqtt);
     document.getElementById("clearBtn").addEventListener("click", () => sendCommand("clear_canvas"));
     document.getElementById("toggleBtn").addEventListener("click", () => sendCommand("toggle_smart_shapes"));
+
+    let activePresetTab = "All";
+    function renderPresetsCard() {
+      const tabsEl = document.getElementById("presetTabs");
+      const gridEl = document.getElementById("presetGrid");
+      if (!tabsEl || !gridEl) return;
+      const tabs = ["All", ...PRESET_CATEGORIES.map(c => c[0])];
+      tabsEl.innerHTML = tabs.map(t => `<button type="button" class="tab-btn ${t === activePresetTab ? "active" : ""}" data-tab="${t}">${t}</button>`).join("");
+      tabsEl.querySelectorAll("button").forEach(btn => {
+        btn.addEventListener("click", () => { activePresetTab = btn.dataset.tab; renderPresetsCard(); });
+      });
+      const items = activePresetTab === "All"
+        ? PRESET_CATEGORIES.flatMap(c => c[1])
+        : (PRESET_CATEGORIES.find(c => c[0] === activePresetTab) || ["", []])[1];
+      gridEl.innerHTML = items.map(name => `<div class="preset-item">${renderShapeSvg(name, 34, "#e2e8f0")}<strong>${SHAPE_LABELS[name] || name}</strong></div>`).join("");
+    }
+    document.getElementById("togglePresetsBtn").addEventListener("click", () => {
+      const body = document.getElementById("presetsBody");
+      const btn = document.getElementById("togglePresetsBtn");
+      const hidden = body.style.display === "none";
+      body.style.display = hidden ? "block" : "none";
+      btn.textContent = hidden ? "Hide Presets" : "Show Presets";
+    });
+    renderPresetsCard();
     drawChart();
   </script>
 </body>

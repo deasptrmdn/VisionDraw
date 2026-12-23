@@ -19,7 +19,7 @@
 
 const char* WIFI_SSID = "Wokwi-GUEST";
 const char* WIFI_PASS = "";
-const char* MQTT_BROKER = "broker.emqx.io";
+const char* MQTT_BROKER = "broker.hivemq.com";
 const int MQTT_PORT = 1883;
 const char* EVENT_TOPIC = "visiondraw/edge01/events";
 

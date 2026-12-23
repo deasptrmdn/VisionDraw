@@ -3,11 +3,11 @@ import json
 from pathlib import Path
 
 import numpy as np
-from predictor import VisionDrawPredictor
+from predictor import DEFAULT_MODEL_PATH, VisionDrawPredictor
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "datasets" / "geometric_shapes"
-MODEL = ROOT / "models" / "visiondraw_geometric_50_best.pt"
+MODEL = DEFAULT_MODEL_PATH
 
 def main():
     if not MODEL.exists():

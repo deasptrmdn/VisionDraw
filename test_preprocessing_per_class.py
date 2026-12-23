@@ -12,11 +12,11 @@ from collections import Counter, defaultdict
 
 import cv2
 import numpy as np
-from predictor import VisionDrawPredictor
+from predictor import DEFAULT_MODEL_PATH, VisionDrawPredictor
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "datasets" / "geometric_shapes"
-CHECKPOINT = ROOT / "models" / "visiondraw_geometric_50_best.pt"
+CHECKPOINT = DEFAULT_MODEL_PATH
 
 def main():
     required = [

@@ -11,11 +11,11 @@ import cv2
 import numpy as np
 import torch
 
-from predictor import VisionDrawPredictor
+from predictor import DEFAULT_MODEL_PATH, VisionDrawPredictor
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "datasets" / "geometric_shapes"
-CHECKPOINT = ROOT / "models" / "visiondraw_geometric_50_best.pt"
+CHECKPOINT = DEFAULT_MODEL_PATH
 
 def main():
     for path in (DATA / "images.npy", DATA / "labels.npy", DATA / "classes.json", CHECKPOINT):

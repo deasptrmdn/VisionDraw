@@ -1,0 +1,49 @@
+{
+  "model": "GeometricCNN",
+  "num_classes": 50,
+  "dataset_source": "synthetic_geometric_generator",
+  "eval_samples": 500,
+  "quantized_engine": "onednn",
+  "results": [
+    {
+      "variant": "FP32 Baseline",
+      "accuracy_pct": 99.8,
+      "size_kb": 1363.4,
+      "sparsity_pct": 0.0,
+      "mean_latency_ms": 1.5951,
+      "p95_latency_ms": 2.018,
+      "throughput_fps": 626.9,
+      "peak_py_mem_kb": 7.93
+    },
+    {
+      "variant": "L1 Pruned (40%)",
+      "accuracy_pct": 7.4,
+      "size_kb": 875.6,
+      "sparsity_pct": 39.88,
+      "mean_latency_ms": 1.4876,
+      "p95_latency_ms": 1.8573,
+      "throughput_fps": 672.2,
+      "peak_py_mem_kb": 7.6
+    },
+    {
+      "variant": "INT8 Dynamic",
+      "accuracy_pct": 99.8,
+      "size_kb": 1274.27,
+      "sparsity_pct": 0.0,
+      "mean_latency_ms": 1.8852,
+      "p95_latency_ms": 2.3275,
+      "throughput_fps": 530.5,
+      "peak_py_mem_kb": 9.65
+    },
+    {
+      "variant": "INT8 Static PTQ",
+      "accuracy_pct": 99.8,
+      "size_kb": 398.13,
+      "sparsity_pct": 0.0,
+      "mean_latency_ms": 1.1018,
+      "p95_latency_ms": 1.2342,
+      "throughput_fps": 907.6,
+      "peak_py_mem_kb": 10.21
+    }
+  ]
+}

@@ -36,8 +36,9 @@ VisionDraw is a virtual drawing application that allows users to draw on a digit
 
 | Action | Control |
 |---|---|
-| Draw | Index finger gesture |
-| Pause | Index + middle finger gesture |
+| Draw | 1 finger (Index) gesture |
+| Pause (lift pen, keep building shape) | 2 fingers (Index + middle) gesture |
+| Full Stop & Recognize / Snap (`visiondraw_ai.py`) | 5 fingers (Open palm) or `Space`/`Enter` |
 | Select color | Color toolbar |
 | Toggle eraser | `E` |
 | Clear canvas | `C` |
@@ -45,6 +46,8 @@ VisionDraw is a virtual drawing application that allows users to draw on a digit
 | Decrease brush thickness | `-` |
 | Recognize drawn shape (`visiondraw_v2.py`) | `R` |
 | Toggle Smart Shapes (`visiondraw_ai.py`) | `T` |
+| Toggle 50-Shape Presets Gallery (`visiondraw_ai.py`) | `G` |
+| Clear Trace Guide (`visiondraw_ai.py`) | `Esc` |
 | Toggle CV preprocessing view (`visiondraw_ai.py`) | `P` |
 | Save canvas | `S` |
 | Exit application | `Q` |
@@ -109,7 +112,7 @@ python benchmark_architectures.py
 ### 6. Live IoT Dashboard & Virtual ESP32 (LO4)
 
 1. Start VisionDraw with `--iot`: `python visiondraw_ai.py --iot`
-2. Open `iot_dashboard/index.html` in a browser and click **Connect** (connects via WebSockets to `broker.emqx.io` and subscribes to `visiondraw/edge01/events` & `visiondraw/edge01/telemetry`).
+2. Open `iot_dashboard/index.html` in a browser (or the deployed Vercel dashboard) and click **Connect** (connects via WebSockets to `broker.hivemq.com` and subscribes to `visiondraw/edge01/events` & `visiondraw/edge01/telemetry`).
 3. Optional: Load `iot_dashboard/wokwi_esp32_sketch.ino` in [Wokwi](https://wokwi.com/) with 4 LEDs (`GPIO 13/12/14/27`) for a virtual microcontroller actuator.
 
 ## Project Structure
@@ -151,11 +154,13 @@ VisionDraw/
 
 ## Testing
 
-The current implementation has undergone initial testing:
+Run the automated test suite from the project root:
 
-- Feature tests: 7/7 passed
-- Edge-case tests: 5/5 passed
-- Total: 12/12 test cases passed
+```bash
+python -m unittest discover -s tests -v
+```
+
+- Covers traditional CV preprocessing (LO1), 50-class `GeometricCNN` + legacy 4-class `SketchCNN` FP32/INT8 parity (LO2/LO3), dual-hand tracking, 3-gesture stroke flow (`DRAW`, `PAUSE`, `FULL_STOP`), 50-shape preset registry, and MQTT IoT bridge (LO4).
 
 ## Project Status
 

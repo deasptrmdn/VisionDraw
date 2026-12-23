@@ -26,8 +26,16 @@ from cv_preprocessing import (
 )
 from hand_tracker import DetectedHand, HandTracker
 from iot_bridge import IoTBridge
-from predictor import VisionDrawPredictor, has_heart_cleft
+from predictor import LEGACY_MODEL_PATH, VisionDrawPredictor, has_heart_cleft
 from shape_cnn import SHAPE_CLASSES, ShapeCNN, synthesize_shape_image
+from shape_presets import (
+    ALL_PRESETS,
+    PRESET_CATEGORIES,
+    draw_trace_guide,
+    get_shape_template,
+    render_presets_gallery,
+    render_shape_in_bbox,
+)
 from shape_recognizer import ShapeRecognizer
 import visiondraw_ai
 
@@ -159,7 +167,7 @@ class TestVisionDrawPipeline(unittest.TestCase):
         return canvas
 
     def test_friend_cnn_predictor_uses_cv_preprocessing_on_all_classes(self) -> None:
-        predictor = VisionDrawPredictor()
+        predictor = VisionDrawPredictor(model_path=LEGACY_MODEL_PATH)
         palette = [(0, 0, 255), (255, 100, 0)]  # RED and BLUE BGR strokes
         for shape_name in ("heart", "circle", "square", "triangle"):
             for color in palette:
@@ -173,7 +181,7 @@ class TestVisionDrawPipeline(unittest.TestCase):
                 self.assertGreaterEqual(conf, 0.80)
 
     def test_friend_cnn_predictor_blank_and_noise_speck(self) -> None:
-        predictor = VisionDrawPredictor()
+        predictor = VisionDrawPredictor(model_path=LEGACY_MODEL_PATH)
         blank = np.zeros((240, 320, 3), dtype=np.uint8)
         label, conf = predictor.predict(blank)
         self.assertIsNone(label)
@@ -268,7 +276,7 @@ class TestVisionDrawPipeline(unittest.TestCase):
         return np.asarray(pts, dtype=np.float32) + np.array([320.0, 240.0], dtype=np.float32)
 
     def test_heart_preset_recognizes_tilted_gapped_and_pointy_hearts(self) -> None:
-        predictor = VisionDrawPredictor()
+        predictor = VisionDrawPredictor(model_path=LEGACY_MODEL_PATH)
         heart_variants = {
             "standard": self._human_v_heart_points(),
             "pointy": self._pointy_heart_points(),
@@ -397,8 +405,8 @@ class TestVisionDrawPipeline(unittest.TestCase):
             bridge.close()
 
     def test_predictor_fp32_and_int8_parity(self) -> None:
-        fp32_pred = VisionDrawPredictor(backend="fp32")
-        int8_pred = VisionDrawPredictor(backend="int8")
+        fp32_pred = VisionDrawPredictor(model_path=LEGACY_MODEL_PATH, backend="fp32")
+        int8_pred = VisionDrawPredictor(model_path=LEGACY_MODEL_PATH, backend="int8")
         self.assertEqual(fp32_pred.backend, "fp32")
         self.assertEqual(int8_pred.backend, "int8")
         for cls_name in ("heart", "circle", "square", "triangle"):
@@ -460,7 +468,7 @@ class TestVisionDrawPipeline(unittest.TestCase):
         ]).astype(np.float32)
 
         for backend in ("fp32", "int8"):
-            pred = VisionDrawPredictor(backend=backend)
+            pred = VisionDrawPredictor(model_path=LEGACY_MODEL_PATH, backend=backend)
             for name, pts in (
                 ("fast_ema_heart", fast_ema_heart),
                 ("small_heart", small_heart),
@@ -694,6 +702,121 @@ class TestVisionDrawPipeline(unittest.TestCase):
             with self.assertRaises(SystemExit) as ctx:
                 visiondraw_ai.main([])
         self.assertEqual(ctx.exception.code, 1)
+
+    def test_50_shape_presets_match_checkpoint_and_gallery_renders(self) -> None:
+        fp32 = VisionDrawPredictor(backend="fp32")
+        self.assertEqual(len(ALL_PRESETS), 50)
+        self.assertEqual(set(ALL_PRESETS), set(fp32.classes))
+        for name in ALL_PRESETS:
+            contours = get_shape_template(name)
+            self.assertGreater(len(contours), 0)
+            for c in contours:
+                self.assertEqual(c.ndim, 2)
+                self.assertEqual(c.shape[1], 2)
+                self.assertTrue(np.isfinite(c).all())
+            kind, rendered = render_shape_in_bbox(name, 40, 60, 120, 100)
+            self.assertEqual(kind, "MULTI")
+            self.assertGreater(len(rendered), 0)
+
+        gallery, tabs, tiles = render_presets_gallery("All", selected_shape="hexagram")
+        self.assertEqual(gallery.ndim, 3)
+        self.assertEqual(len(tabs), len(PRESET_CATEGORIES) + 1)
+        self.assertEqual(len(tiles), 50)
+
+        frame = np.zeros((480, 640, 3), dtype=np.uint8)
+        guided = draw_trace_guide(frame, "5_point_star", toolbar_height=85)
+        self.assertEqual(guided.shape, frame.shape)
+        self.assertGreater(int(guided.max()), 0)
+
+    def test_50_class_fp32_and_int8_parity_and_top_k(self) -> None:
+        fp32 = VisionDrawPredictor(backend="fp32")
+        int8 = VisionDrawPredictor(backend="int8")
+        self.assertEqual(fp32.backend, "fp32")
+        self.assertEqual(int8.backend, "int8")
+        self.assertEqual(len(fp32.classes), 50)
+        self.assertEqual(len(int8.classes), 50)
+
+        for shape_name in ("circle", "square", "triangle", "heart", "5_point_star", "hexagon"):
+            canvas = np.zeros((320, 320, 3), dtype=np.uint8)
+            _, contours = render_shape_in_bbox(shape_name, 70, 70, 180, 180)
+            for c in contours:
+                cv2.polylines(canvas, [c.reshape(-1, 1, 2)], True, (0, 0, 255), 6, cv2.LINE_AA)
+
+            top_fp32, cv_res = fp32.predict_top_k(canvas, k=3)
+            top_int8, _ = int8.predict_top_k(canvas, k=3)
+            self.assertEqual(len(top_fp32), 3)
+            self.assertEqual(len(top_int8), 3)
+            self.assertEqual(cv_res.roi_tensor.shape, (64, 64))
+            for stage in ("gray", "blurred", "binary", "morph", "edges", "roi"):
+                self.assertIn(stage, cv_res.stages)
+            self.assertEqual(top_fp32[0][0], shape_name)
+            self.assertEqual(top_int8[0][0], shape_name)
+            self.assertGreaterEqual(top_fp32[0][1], top_fp32[1][1])
+            self.assertGreaterEqual(top_int8[0][1], top_int8[1][1])
+
+    def test_full_stop_five_finger_gesture_and_multi_contour_commit(self) -> None:
+        # 5 fingers extended -> FULL_STOP
+        lm_palm = [SimpleNamespace(x=0.5, y=0.6, z=0.0) for _ in range(21)]
+        for tip, pip, dx in [(8, 6, -0.06), (12, 10, -0.02), (16, 14, 0.02), (20, 18, 0.06)]:
+            lm_palm[pip] = SimpleNamespace(x=0.5 + dx, y=0.45, z=0.0)
+            lm_palm[tip] = SimpleNamespace(x=0.5 + dx, y=0.30, z=0.0)
+        lm_palm[17] = SimpleNamespace(x=0.56, y=0.52, z=0.0)
+        lm_palm[3] = SimpleNamespace(x=0.42, y=0.52, z=0.0)
+        lm_palm[4] = SimpleNamespace(x=0.34, y=0.48, z=0.0)
+        self.assertEqual(visiondraw_ai.get_gesture(lm_palm), "FULL_STOP")
+
+        # Multi-contour shape (ring) buffered across PAUSE and committed once
+        orig_canvas = visiondraw_ai.canvas
+        orig_predictor = visiondraw_ai.cnn_predictor
+        orig_shape_enabled = visiondraw_ai.state["shape_enabled"]
+        orig_eraser = visiondraw_ai.state["eraser"]
+        try:
+            visiondraw_ai.canvas = np.zeros((480, 640, 3), dtype=np.uint8)
+            visiondraw_ai.cnn_predictor = VisionDrawPredictor(backend="fp32")
+            visiondraw_ai.state["shape_enabled"] = True
+            visiondraw_ai.state["eraser"] = False
+            visiondraw_ai.is_eraser = False
+
+            _, ring_contours = render_shape_in_bbox("ring", 200, 130, 200, 200)
+            outer_pts = [(int(p[0]), int(p[1])) for p in ring_contours[0]]
+            inner_pts = [(int(p[0]), int(p[1])) for p in ring_contours[1]]
+            layer = np.zeros_like(visiondraw_ai.canvas)
+            for c in ring_contours:
+                cv2.polylines(layer, [c.reshape(-1, 1, 2)], True, (0, 0, 255), 6, cv2.LINE_AA)
+
+            hs = visiondraw_ai.HandDrawState(
+                track_id="Right",
+                handedness="Right",
+                completed_strokes=[outer_pts],
+                completed_raw_strokes=[outer_pts],
+                current_stroke=inner_pts,
+                current_raw_stroke=inner_pts,
+                stroke_layer=layer,
+                stroke_color=(0, 0, 255),
+                stroke_thickness=6,
+            )
+            visiondraw_ai.finish_stroke(hs)
+            self.assertEqual(visiondraw_ai.last_completed_shape, "RING")
+            self.assertFalse(hs.has_buffered_strokes)
+            self.assertTrue(visiondraw_ai.apply_suggestion_choice(1))
+        finally:
+            visiondraw_ai.canvas = orig_canvas
+            visiondraw_ai.cnn_predictor = orig_predictor
+            visiondraw_ai.state["shape_enabled"] = orig_shape_enabled
+            visiondraw_ai.state["eraser"] = orig_eraser
+            visiondraw_ai.is_eraser = orig_eraser
+
+    def test_responsive_toolbar_and_dashboard_50_shapes(self) -> None:
+        buttons = visiondraw_ai.compute_toolbar_buttons(640)
+        self.assertEqual(buttons[-1]["label"], "PRESETS")
+        self.assertLessEqual(buttons[-1]["x2"], 640)
+        for a, b in zip(buttons, buttons[1:]):
+            self.assertLess(a["x2"], b["x1"])
+
+        dash_html = (REPO_DIR / "iot_dashboard" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("broker.hivemq.com", dash_html)
+        for name in ALL_PRESETS:
+            self.assertIn(f'"{name}"', dash_html)
 
 
 if __name__ == "__main__":

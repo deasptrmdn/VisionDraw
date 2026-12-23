@@ -24,7 +24,7 @@ from optimize_and_benchmark import (
     save_compressed_pruned,
     select_quantized_engine,
 )
-from predictor import CLASSES, DEFAULT_MODEL_PATH, SketchCNN
+from predictor import CLASSES, LEGACY_MODEL_PATH, SketchCNN
 
 REPO_DIR = Path(__file__).resolve().parent
 ARTIFACTS_DIR = REPO_DIR / "artifacts"
@@ -195,11 +195,11 @@ def benchmark_variant(
 def run_sketch_cnn_optimization() -> List[Dict[str, Any]]:
     ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
-    if not DEFAULT_MODEL_PATH.exists():
-        raise FileNotFoundError(f"Missing SketchCNN checkpoint: {DEFAULT_MODEL_PATH}")
+    if not LEGACY_MODEL_PATH.exists():
+        raise FileNotFoundError(f"Missing SketchCNN checkpoint: {LEGACY_MODEL_PATH}")
 
     engine = select_quantized_engine()
-    checkpoint = torch.load(DEFAULT_MODEL_PATH, map_location="cpu", weights_only=True)
+    checkpoint = torch.load(LEGACY_MODEL_PATH, map_location="cpu", weights_only=True)
     state_dict = checkpoint["model_state_dict"]
     num_classes = len(checkpoint.get("classes", CLASSES))
 

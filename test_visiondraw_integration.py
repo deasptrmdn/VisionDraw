@@ -12,10 +12,10 @@ import numpy as np
 import torch
 
 import visiondraw_ai as app
-from predictor import VisionDrawPredictor
+from predictor import DEFAULT_MODEL_PATH, VisionDrawPredictor
 
 ROOT = Path(__file__).resolve().parent
-CHECKPOINT = ROOT / "models" / "visiondraw_geometric_50_best.pt"
+CHECKPOINT = DEFAULT_MODEL_PATH
 OUTPUT = ROOT / "models" / "integration_smoke_test.png"
 
 def main():
